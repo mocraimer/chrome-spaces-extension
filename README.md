@@ -1,153 +1,60 @@
 # Chrome Spaces
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/yourusername/chrome-spaces/releases)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://opensource.org/licenses/MIT)
-[![Chrome Web Store](https://img.shields.io/badge/chrome%20web%20store-available-brightgreen.svg)](https://chrome.google.com/webstore/detail/your-extension-id)
+Chrome Spaces turns browser windows into named workspaces in desktop Google Chrome and Microsoft Edge. It is inspired by [Spaces](https://github.com/deanoemcke/spaces) by Dean Oemcke. The same Manifest V3 extension runs in both browsers. Each browser profile keeps its own spaces.
 
-Chrome Spaces is a workspace manager for Chrome that treats each browser window as a different named workspace, helping you organize your tabs and manage multiple projects efficiently. Inspired by [Spaces](https://github.com/deanoemcke/spaces) by Dean Oemcke, this extension has been rebuilt with modern Chrome APIs, TypeScript, and React for enhanced features and maintainability.
+## Install the extension
 
-## Features
+**Use a built copy, not the source folder.** Choose one of these starting points:
 
-- Name and save Chrome windows as "spaces"
-- Quick switching between workspaces using keyboard shortcuts
-- Easily restore closed workspaces with all their tabs
-- Move tabs between different spaces
-- Fast fuzzy search for spaces with keyboard navigation
-- Track tabs opened and closed within each workspace
-- Configurable settings and keyboard shortcuts
-- Built with TypeScript and React for a modern codebase
+- **Built `chrome-spaces.zip`:** Extract it into a folder you can keep. Check that `manifest.json`, `background.js`, and `popup.html` are in that folder.
+- **Git clone or GitHub “Download ZIP”:** Extract the source if needed. Install [Node.js](https://nodejs.org/) with npm (tested with Node.js 22). In the folder containing `package.json`, run `npm ci` and then `npm run build` in a POSIX shell, such as Git Bash on Windows. Use the resulting `build/` folder.
 
-## Installation
+1. Open `chrome://extensions/` in Chrome or `edge://extensions/` in Edge.
+2. Turn on **Developer mode**. Select **Load unpacked** and choose the folder from the previous step.
+3. Open the browser's **Extensions** menu and select **Chrome Spaces**. Pin it for quick access.
 
-### From Source
+If you see **Could not load background script 'background.js'**, check the folder you selected. The repository root has a source manifest but no compiled scripts. Select `build/` or the extracted **built** ZIP instead. Keep the folder in place. To update an unpacked installation, replace the files in that folder and click **Reload** on the extension card.
 
-1. Clone or download this repository
-2. Open Chrome and navigate to `chrome://extensions/`
-3. Enable "Developer mode" by toggling the switch in the top-right corner
-4. Click "Load unpacked" and select the extension directory
-5. The Chrome Spaces extension should now be installed and visible in your toolbar
+## Use spaces
 
-### From Chrome Web Store
+- **Save a window:** Open the popup and click the pencil next to a window, or select its row with the arrow keys and press **F2**. Enter a unique name and press **Enter**. Press **Esc** to cancel editing. Name a window before you close it: unnamed windows are not kept in **Recently Closed**.
+- **Switch or restore:** Select an open space to focus its window, or select a space under **Recently Closed** to reopen it. Type part of a name or URL to filter the list. Use **↑** and **↓** to select a row and **Enter** to open it.
+- **Move a tab:** With an unpinned tab active, open the popup and click **↪** on the current window. Choose another window or **+ New Space**. Name the new window if you want to restore it later.
+- **Delete a saved space:** Click the delete button next to a closed space and confirm. This removes its saved tab list.
 
-Chrome Spaces is also available on the [Chrome Web Store](https://chrome.google.com/webstore/detail/your-extension-id). For the easiest installation, simply visit the Chrome Web Store page and click "Add to Chrome."
+Internal browser pages (`chrome://` and `edge://`) are not saved as web tabs. If a named window contains only internal pages, it reopens with the browser's default new tab.
 
-## Usage
+### Keyboard shortcuts
 
-### Creating and Managing Spaces
+Open `chrome://extensions/shortcuts` or `edge://extensions/shortcuts` and find **Chrome Spaces**. Check the bindings for opening the popup and switching to the next or previous space. Browsers can leave a [suggested shortcut](manifest.json) unassigned. If a field is blank or a shortcut conflicts, select the field and press an available key combination. You can also open this page from **Customize Shortcuts** in the extension options.
 
-Each Chrome window automatically becomes a space, allowing you to organize your work into distinct contexts. Here's how to manage your spaces:
+## Build and test
 
-#### Space Names
+After [building from source](#install-the-extension), run these commands from the repository root:
 
-- **Automatic Naming**: New spaces are automatically assigned a default name based on their creation order
-- **Manual Naming**: Click the name of any space to edit it
-- **Persistence**: Space names are automatically saved and persist across browser sessions
-- **Real-time Updates**: Names update instantly across all open windows
-- **Unique Names**: You can have multiple spaces with the same name, useful for similar work contexts
-
-### Keyboard Navigation
-
-The extension provides comprehensive keyboard shortcuts for quick access and navigation:
-
-#### Global Shortcuts
-
-- **Ctrl+Shift+Space** (Windows/Linux) or **Cmd+Shift+Space** (Mac): Open the Spaces popup
-- **Ctrl+[1-9]**: Switch to space 1-9 directly
-- **/** (forward slash): Focus the search bar
-- **Ctrl+N**: Create a new space
-- **Ctrl+W**: Close current space
-- **?**: Show keyboard shortcuts help
-
-#### Popup Navigation
-
-- **↑/↓**: Navigate through spaces in the list
-- **Enter**: Switch to the selected space
-- **Esc**: Close the popup
-- **Tab/Shift+Tab**: Navigate through interactive elements
-
-> **Note:** Global shortcuts can be customized in Chrome's extension shortcuts settings (`chrome://extensions/shortcuts`)
-
-### Search Functionality
-
-The search feature helps you quickly find and switch between spaces:
-
-#### Search Features
-
-- **Real-time Search**: Results update as you type
-- **Fuzzy Matching**: Finds spaces even with partial or inexact matches
-- **Keyboard Navigation**: Use arrow keys to navigate search results
-- **Search Scope**: Searches both active and closed spaces
-- **Clear Search**: Click the 'x' button or press Esc to clear the search
-
-#### Search Tips
-
-1. Start typing to instantly filter spaces
-2. Use arrow keys to highlight results
-3. Press Enter to switch to the highlighted space
-4. Search matches space names and URLs of contained tabs
-
-### Moving Tabs Between Spaces
-
-1. Navigate to the tab you want to move
-2. Click the Chrome Spaces icon to open the popup
-3. In the "Move Current Tab To" section, find the target space
-4. Click "Move" to transfer the tab to that space
-
-### Settings
-
-Access the settings page by clicking "Options" in the popup footer. Here you can:
-
-- Configure default space names
-- Set auto-save intervals
-- Export and import your spaces data
-- Clear all spaces data
-
-## Development
-
-### Project Structure
-
-```
-chrome-spaces-extension/
-├── manifest.json          # Extension manifest file
-├── webpack.config.js      # Webpack configuration
-├── tsconfig.json         # TypeScript configuration
-├── package.json          # npm package file
-├── .eslintrc.json        # ESLint configuration
-├── .prettierrc           # Prettier configuration
-├── icons/                # Extension icons
-├── popup/                # Popup UI - React application
-│   ├── popup.html        # Popup HTML file
-│   └── ...              # React components, styles, scripts, etc.
-├── options/              # Options page - React application
-│   ├── options.html      # Options HTML file
-│   └── ...              # React components, styles, scripts, etc.
-├── src/                  # Source code directory (TypeScript)
-│   ├── background/       # Background scripts and services
-│   ├── popup/            # Popup React application source
-│   ├── options/          # Options React application source
-│   ├── shared/           # Shared code and types
-│   └── ...
-├── tests/                # Tests directory
-│   ├── unit/             # Unit tests
-│   ├── integration/      # Integration tests
-│   └── e2e/             # End-to-end tests
-└── CONTRIBUTING.md       # Contribution guidelines
+```sh
+npm run lint
+npm test -- --runInBand
+npx playwright install chromium
+npm run test:e2e -- browser-spaces.spec.ts
 ```
 
-### Building for Production
+The [browser tests](e2e-tests/browser-spaces.spec.ts) load `build/` in temporary profiles. Rebuild after source changes. To run them in an installed Microsoft Edge or Chrome for Testing binary, set `SPACES_BROWSER` to its executable path. For example, on Linux:
 
-To build the extension for production, run:
-
-```bash
-npm run build
+```sh
+SPACES_BROWSER=/opt/microsoft/msedge/msedge npm run test:e2e -- browser-spaces.spec.ts
 ```
 
-This will create a production-ready build in the `dist` directory.
+Use **Chrome for Testing** for automated Chrome checks because regular Chrome can ignore command-line extension loading. Manual installation uses **Load unpacked** as described above.
+
+### Package the extension
+
+Run `npm run build` followed by `npm run build:zip` with the `zip` utility installed. The output is `chrome-spaces.zip`. To check the package instead of the build directory, extract it into an empty folder and set `SPACES_EXTENSION_DIR` to that folder when running the browser tests.
 
 ## Contributing
 
-Contributions are welcome! Please read the [Contributing Guidelines](CONTRIBUTING.md) for details on how to contribute. Feel free to submit pull requests or report issues.
+See the [contribution guidelines](CONTRIBUTING.md). For bug reports, include your browser version and the steps to reproduce the issue. Replace private tab URLs with examples.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+[MIT](LICENSE)
