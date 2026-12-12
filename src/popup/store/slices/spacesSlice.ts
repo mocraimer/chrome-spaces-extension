@@ -294,11 +294,14 @@ export const fetchSpaces = createAsyncAction(
 export const renameSpaceOptimistic = createAsyncAction(
   RENAME_SPACE,
   async ({ windowId, name }: { windowId: number; name: string }) => {
-    await chrome.runtime.sendMessage({
+    const result = await chrome.runtime.sendMessage({
       action: ActionTypes.RENAME_SPACE,
       windowId,
-      name
+      name,
     });
+    if (result !== true) {
+      throw new Error('Could not rename the window. Reopen Spaces and try again.');
+    }
     return { windowId: windowId.toString(), name };
   }
 );
@@ -330,10 +333,12 @@ export const switchToSpace = createAsyncAction(
 export const restoreSpace = createAsyncAction(
   RESTORE_SPACE,
   async (spaceId: string) => {
-    return chrome.runtime.sendMessage({
+    const result = await chrome.runtime.sendMessage({
       action: ActionTypes.RESTORE_SPACE,
-      spaceId
+      spaceId,
     });
+    if (!result?.success) throw new Error('Could not reopen the space. Try restoring it again.');
+    return result;
   }
 );
 
@@ -628,6 +633,8 @@ export default function spacesReducer(
         closedSpaces: action.payload.closedSpaces
       };
 
+    case `${RENAME_SPACE}/rejected`:
+    case `${RESTORE_SPACE}/rejected`:
     case `${FETCH_SPACES}/rejected`:
       return {
         ...state,

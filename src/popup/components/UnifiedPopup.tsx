@@ -151,7 +151,7 @@ const UnifiedPopup: React.FC = () => {
       }
 
       const result = await dispatch(moveTabToSpace({ tabId: activeTab.id, targetWindowId }));
-      if (result.type.endsWith('/rejected') || (result.payload && !result.payload)) {
+      if (result !== true) {
         setMoveError('Failed to move tab to space');
         return;
       }
@@ -173,7 +173,7 @@ const UnifiedPopup: React.FC = () => {
       }
 
       const result = await dispatch(moveTabToNewSpace({ tabId: activeTab.id }));
-      if (result.type.endsWith('/rejected') || (result.payload && !result.payload.success)) {
+      if (!result?.success) {
         setMoveError('Failed to move tab to new space');
         return;
       }
@@ -269,7 +269,7 @@ const UnifiedPopup: React.FC = () => {
       <div className="popup-container">
         <div className="error">
           Error: {error}
-          <button onClick={() => dispatch(clearError())}>Retry</button>
+          <button onClick={() => dispatch(clearError())}>Back to spaces</button>
         </div>
       </div>
     );

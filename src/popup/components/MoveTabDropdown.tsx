@@ -122,7 +122,11 @@ const MoveTabDropdown: React.FC<MoveTabDropdownProps> = memo(({
   }, []);
 
   return (
-    <div className="move-tab-dropdown-container">
+    <div
+      className="move-tab-dropdown-container"
+      onClick={event => event.stopPropagation()}
+      onKeyDown={event => event.stopPropagation()}
+    >
       <button
         ref={triggerRef}
         onClick={handleToggle}
@@ -152,7 +156,6 @@ const MoveTabDropdown: React.FC<MoveTabDropdownProps> = memo(({
                 onChange={handleSearchChange}
                 placeholder="Search spaces..."
                 className="move-tab-dropdown-search-input"
-                onKeyDown={handleKeyDown}
                 data-testid="move-tab-dropdown-search"
               />
             </div>

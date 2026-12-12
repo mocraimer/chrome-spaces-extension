@@ -62,9 +62,12 @@ const renderSpaceItem = (space: Space, editMode = false, isLoaded = true, store?
   };
 };
 
-// SKIPPED: Runtime failures - needs investigation
 describe('SpaceItem - Name Editing', () => {
   const user = userEvent.setup();
+
+  beforeEach(() => {
+    (chrome.runtime.sendMessage as jest.Mock).mockResolvedValue(true);
+  });
 
   describe('Display Mode', () => {
     it('renders space name correctly in display mode', () => {
@@ -169,6 +172,15 @@ describe('SpaceItem - Name Editing', () => {
       // The component should call dispatch for updateSpaceName and toggleEditMode
       // In this test, we verify the component handles the keyboard event correctly
       expect(input).toHaveValue('New Name');
+    });
+
+    it('keeps the original name if the background reports that the window is gone', async () => {
+      (chrome.runtime.sendMessage as jest.Mock).mockResolvedValue({ error: 'Window not found' });
+      renderSpaceItem(createMockSpace('1', 'Original Name'), true);
+      const input = screen.getByRole('textbox');
+      await user.clear(input);
+      await user.type(input, 'New Name{Enter}');
+      await waitFor(() => expect(input).toHaveValue('Original Name'));
     });
 
     it('cancels changes when Escape is pressed', async () => {
