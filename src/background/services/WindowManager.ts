@@ -1,5 +1,6 @@
 import { WindowManager as IWindowManager } from '@/shared/types/Services';
 import { executeChromeApi } from '@/shared/utils';
+import { isRestorableUrl } from '@/shared/utils/spaceHelpers';
 import { PerformanceTrackingService, MetricCategories } from './performance/PerformanceTrackingService';
 
 export class WindowManager implements IWindowManager {
@@ -7,29 +8,27 @@ export class WindowManager implements IWindowManager {
    * Create a new window with the given URLs
    */
   @PerformanceTrackingService.track(MetricCategories.WINDOW, 2000)
-  async createWindow(urls: string[], options: chrome.windows.CreateData = {}): Promise<chrome.windows.Window> {
-    if (!urls.length) {
-      throw new Error('Cannot create window with no URLs');
-    }
+  async createWindow(
+    urls: string[],
+    options: chrome.windows.CreateData = {}
+  ): Promise<chrome.windows.Window> {
+    // Older snapshots can contain internal pages. Omit url for a native new tab.
+    const restorable = urls.filter(isRestorableUrl);
 
-    return executeChromeApi(
-      async () => {
-        // Create window with all URLs at once - Chrome handles multiple tabs automatically
-        const createdWindow = await chrome.windows.create({
-          ...options,
-          url: urls, // Pass entire URLs array - Chrome creates all tabs
-          focused: options.focused ?? true
-        });
+    return executeChromeApi(async () => {
+      // Create window with all URLs at once - Chrome handles multiple tabs automatically
+      const createdWindow = await chrome.windows.create({
+        ...options,
+        ...(restorable.length ? { url: restorable } : {}),
+        focused: options.focused ?? true,
+      });
 
-        if (!createdWindow?.id) {
-          throw new Error('Failed to create window: no window ID returned');
-        }
+      if (!createdWindow?.id) {
+        throw new Error('Failed to create window: no window ID returned');
+      }
 
-        // Get updated window state with all populated tabs
-        return await this.getWindow(createdWindow.id);
-      },
-      'WINDOW_ERROR'
-    );
+      return createdWindow;
+    }, 'WINDOW_ERROR');
   }
 
   /**

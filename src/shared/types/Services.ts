@@ -70,7 +70,7 @@ export interface StateManager {
   renameSpace(windowId: number, name: string): Promise<void>;
   getSpaceById(spaceId: string): Promise<Space | null>;
   updateSpaceWindow(spaceId: string, window: chrome.windows.Window): Promise<void>;
-  restoreSpace(spaceId: string): Promise<void>;
+  restoreSpace(spaceId: string, windowId: number): Promise<void>;
   deleteClosedSpace(spaceId: string): Promise<void>;
   // New functionality
   registerRestoreIntent(spaceId: string, expectedType?: string): RestoreSnapshot;

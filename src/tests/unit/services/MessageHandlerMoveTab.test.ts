@@ -13,9 +13,7 @@ describe('MessageHandler moveTabToNewSpace', () => {
 
     (chrome.windows.create as jest.Mock).mockResolvedValue({ id: 42 });
     (chrome.tabs as any).move = jest.fn().mockResolvedValue({});
-    (chrome.tabs.query as jest.Mock).mockResolvedValue([
-      { id: 99, url: 'chrome://newtab/' },
-    ]);
+    (chrome.tabs.query as jest.Mock).mockResolvedValue([{ id: 99, url: 'chrome://newtab/' }]);
     (chrome.tabs.remove as jest.Mock).mockResolvedValue(undefined);
     (chrome.tabs as any).get = jest.fn().mockResolvedValue({
       id: 7,
@@ -28,11 +26,7 @@ describe('MessageHandler moveTabToNewSpace', () => {
       synchronizeWindowsAndSpaces: jest.fn().mockResolvedValue(undefined),
     };
 
-    messageHandler = new MessageHandler(
-      {} as any,
-      {} as any,
-      stateManager as any,
-    );
+    messageHandler = new MessageHandler({} as any, {} as any, stateManager as any);
   });
 
   it('creates the new space with the default unnamed space naming path', async () => {
@@ -47,6 +41,8 @@ describe('MessageHandler moveTabToNewSpace', () => {
       sendResponse
     );
 
+    expect(chrome.windows.create).toHaveBeenCalledWith({ tabId: 7, focused: true });
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
     expect(chrome.tabs.get).not.toHaveBeenCalled();
     expect(stateManager.createSpace).toHaveBeenCalledWith(42);
     expect(stateManager.synchronizeWindowsAndSpaces).toHaveBeenCalled();

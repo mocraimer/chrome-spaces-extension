@@ -3,15 +3,13 @@ import { WindowManager as WindowManagerImpl } from '../../../background/services
 import { StateManager as StateManagerImpl } from '../../../background/services/StateManager';
 import type { Space } from '../../../shared/types/Space';
 import { RestoreRegistry } from '../../../background/services/types/RestoreRegistry';
-import { createWindowManagerMock, createStateManagerMock } from '../../utils/serviceMocks';
 import { createMockSpace } from '../../mocks/mockTypes';
 
 jest.mock('../../../background/services/WindowManager');
 jest.mock('../../../background/services/StateManager');
 jest.mock('../../../background/services/TabManager');
 
-// SKIPPED: Runtime failures - needs investigation
-describe.skip('RestoreSpaceTransaction', () => {
+describe('RestoreSpaceTransaction', () => {
   let restoreSpaceTransaction: RestoreSpaceTransaction;
   let windowManager: jest.Mocked<WindowManagerImpl>;
   let stateManager: jest.Mocked<StateManagerImpl>;
@@ -19,13 +17,15 @@ describe.skip('RestoreSpaceTransaction', () => {
 
   const mockSpaceData: Space = createMockSpace('1', 'Test Space', {
     urls: ['https://example.com'],
-    named: false
+    named: true,
+    isActive: false,
   });
 
   const mockWindow: chrome.windows.Window = {
     id: 1,
     focused: true,
-    type: 'normal'
+    tabs: [{ id: 15 } as chrome.tabs.Tab],
+    type: 'normal',
   } as chrome.windows.Window;
 
   beforeEach(() => {
@@ -35,8 +35,8 @@ describe.skip('RestoreSpaceTransaction', () => {
     stateManager = new StateManagerImpl(
       windowManager,
       {} as any,
-      {} as any, 
-      {} as any, 
+      {} as any,
+      {} as any,
       {} as any,
       restoreRegistry
     ) as jest.Mocked<StateManagerImpl>;
@@ -47,10 +47,7 @@ describe.skip('RestoreSpaceTransaction', () => {
     stateManager.rekeySpace.mockResolvedValue(undefined);
     windowManager.closeWindow.mockResolvedValue(undefined);
 
-    restoreSpaceTransaction = new RestoreSpaceTransaction(
-      windowManager,
-      stateManager
-    );
+    restoreSpaceTransaction = new RestoreSpaceTransaction(windowManager, stateManager);
   });
 
   describe('state transitions', () => {
@@ -95,7 +92,7 @@ describe.skip('RestoreSpaceTransaction', () => {
     it('should rekey space with new window id', async () => {
       await restoreSpaceTransaction.restore('1');
 
-      expect(stateManager.rekeySpace).toHaveBeenCalledWith('1', 1);
+      expect(stateManager.rekeySpace).toHaveBeenCalledWith('1', 1, mockWindow.tabs);
     });
   });
 
@@ -122,6 +119,15 @@ describe.skip('RestoreSpaceTransaction', () => {
   });
 
   describe('cleanup on failure', () => {
+    it('releases the restore intent after failed creation and lets the user retry all tabs', async () => {
+      windowManager.createWindow.mockRejectedValueOnce(new Error('Cannot open window'));
+      await expect(restoreSpaceTransaction.restore('1')).rejects.toThrow('Cannot open window');
+      expect(stateManager.cancelRestoreIntent).toHaveBeenCalledWith('1', 'Cannot open window');
+      expect(stateManager.rekeySpace).not.toHaveBeenCalled();
+      await restoreSpaceTransaction.restore('1');
+      expect(stateManager.rekeySpace).toHaveBeenCalledWith('1', 1, mockWindow.tabs);
+    });
+
     it('should clean up partially created windows on failure', async () => {
       stateManager.rekeySpace.mockRejectedValue(new Error('Rekey failed'));
 

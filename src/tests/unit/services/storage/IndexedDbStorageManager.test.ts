@@ -169,6 +169,14 @@ describe('IndexedDbStorageManager', () => {
       expect(loaded[spaceId].urls[2]).toBe('https://example.com/tab3');
     });
 
+    it('recovers the saved snapshot when a closed space has no separate tab records', async () => {
+      const urls = ['https://example.org/a', 'https://example.org/b'];
+      await storageManager.saveClosedSpaces({
+        saved: createMockSpace('saved', { isActive: false, urls }),
+      });
+      expect((await storageManager.loadClosedSpaces()).saved.urls).toEqual(urls);
+    });
+
     it('should handle closed space with no tabs', async () => {
       const spaceId = 'uuid-closed-2';
 

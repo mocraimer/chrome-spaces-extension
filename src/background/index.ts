@@ -58,30 +58,13 @@ class BackgroundService {
     this.messageHandler = new MessageHandler(
       this.windowManager,
       this.tabManager,
-      this.stateManager
+      this.stateManager,
+      this.restoreTransaction
     );
 
-    // Initialize services asynchronously but immediately
-    this.initializeServices();
-  }
-
-  /**
-   * Initialize state manager and setup event listeners
-   * This ensures state is loaded before any events can modify it
-   */
-  private async initializeServices(): Promise<void> {
-    try {
-      console.log('[BackgroundService] Initializing state manager...');
-      await this.stateManager.initialize();
-      console.log('[BackgroundService] State manager initialized');
-
-      // Setup event listeners only after initialization
-      this.setupEventListeners();
-    } catch (error) {
-      console.error('[BackgroundService] Failed to initialize services:', error);
-      // Still setup listeners to handle future events
-      this.setupEventListeners();
-    }
+    // MV3 dispatches the event that woke the worker as soon as the script loads.
+    // Register synchronously; handlers share ensureInitialized's pending promise.
+    this.setupEventListeners();
   }
 
   private setupEventListeners(): void {
@@ -111,7 +94,10 @@ class BackgroundService {
 
     // Handle messages from UI
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-      this.messageHandler.handleMessage(request, sender, sendResponse);
+      this.stateManager
+        .ensureInitialized()
+        .then(() => this.messageHandler.handleMessage(request, sender, sendResponse))
+        .catch(error => sendResponse({ success: false, error: String(error) }));
       return true; // Will respond asynchronously
     });
 
@@ -157,6 +143,13 @@ class BackgroundService {
       }
     });
 
+    chrome.tabs.onRemoved.addListener(async (tabId, { windowId, isWindowClosing }) => {
+      // During window teardown we need the last complete snapshot, not a shrinking list.
+      if (isWindowClosing) return;
+      await this.stateManager.ensureInitialized();
+      await this.stateManager.handleTabRemoved(windowId, tabId);
+    });
+
     // Handle extension suspend/shutdown
     chrome.runtime.onSuspend?.addListener(async () => {
       console.log('[BackgroundService] ========== onSuspend TRIGGERED ==========');
@@ -166,9 +159,9 @@ class BackgroundService {
       const suspendStartTime = Date.now();
 
       try {
-        // handleShutdown now saves both spaces AND closed spaces
-        console.log('[BackgroundService] Calling stateManager.handleShutdown()...');
-        await this.stateManager.handleShutdown();
+        // Suspending the worker does not close the user's windows.
+        await this.stateManager.ensureInitialized();
+        await this.stateManager.forceSave();
 
         const suspendEndTime = Date.now();
         console.log('[BackgroundService] ✅ Shutdown save completed successfully', {
@@ -193,7 +186,7 @@ class BackgroundService {
       await this.delay(STARTUP_DELAY);
 
       // Initialize state
-      await this.stateManager.initialize();
+      await this.stateManager.ensureInitialized();
 
       // First sync pass - match Chrome-restored windows to existing spaces
       console.log('[Startup] First sync pass - matching restored windows to spaces...');
@@ -270,7 +263,7 @@ class BackgroundService {
   private async handleInstall(details: chrome.runtime.InstalledDetails): Promise<void> {
     try {
       console.log(`[Install] ========== onInstalled TRIGGERED (reason: ${details.reason}) ==========`);
-      await this.stateManager.initialize();
+      await this.stateManager.ensureInitialized();
 
       if (details.reason === 'install') {
         await this.delay(STARTUP_DELAY);
@@ -307,7 +300,7 @@ class BackgroundService {
   @PerformanceTrackingService.track(MetricCategories.WINDOW, 3000)
   private async handleSessionRestore(): Promise<void> {
     try {
-      await this.stateManager.initialize();
+      await this.stateManager.ensureInitialized();
       await this.stateManager.synchronizeWindowsAndSpaces();
       
       // Double check after a delay

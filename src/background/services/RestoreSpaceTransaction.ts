@@ -1,6 +1,5 @@
 import { WindowManager } from './WindowManager';
 import { StateManager } from './StateManager';
-import { Space } from '@/shared/types/Space';
 
 export type RestoreState =
   | 'INITIALIZING'
@@ -13,17 +12,11 @@ type StateChangeHandler = (state: RestoreState) => void;
 type ErrorHandler = (error: Error) => void;
 
 export class RestoreSpaceTransaction {
-  private state: RestoreState = 'INITIALIZING';
   private stateChangeHandlers: StateChangeHandler[] = [];
   private errorHandlers: ErrorHandler[] = [];
-  private activeRestoration: Promise<void> | null = null;
-  private restorationQueue: Array<{ spaceId: string; resolve: () => void; reject: (error: Error) => void }> = [];
-  private isProcessingQueue = false;
+  private queue = Promise.resolve();
 
-  constructor(
-    private windowManager: WindowManager,
-    private stateManager: StateManager
-  ) {}
+  constructor(private windowManager: WindowManager, private stateManager: StateManager) {}
 
   onStateChange(handler: StateChangeHandler): void {
     this.stateChangeHandlers.push(handler);
@@ -33,135 +26,56 @@ export class RestoreSpaceTransaction {
     this.errorHandlers.push(handler);
   }
 
-  private setState(newState: RestoreState) {
-    this.state = newState;
-    this.stateChangeHandlers.forEach(handler => handler(newState));
+  private setState(state: RestoreState) {
+    this.stateChangeHandlers.forEach(handler => handler(state));
   }
 
-  private notifyError(error: Error): void {
-    this.setState('FAILED');
-    this.errorHandlers.forEach(handler => handler(error));
-  }
-
-  async restore(spaceId: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.restorationQueue.push({ spaceId, resolve, reject });
-      this.processQueue();
-    });
-  }
-
-  private async processQueue(): Promise<void> {
-    if (this.isProcessingQueue || this.restorationQueue.length === 0) {
-      return;
-    }
-
-    this.isProcessingQueue = true;
-
-    while (this.restorationQueue.length > 0) {
-      const { spaceId, resolve, reject } = this.restorationQueue[0];
-
-      try {
-        this.setState('INITIALIZING');
-        this.activeRestoration = this.executeRestore(spaceId);
-        await this.activeRestoration;
-        this.setState('COMPLETED');
-        resolve();
-      } catch (error) {
-        this.notifyError(error as Error);
-        reject(error as Error);
-      } finally {
-        this.activeRestoration = null;
-        this.restorationQueue.shift();
+  // Popup and startup requests share this queue. Check the current space only
+  // after the previous restore has committed or released its intent.
+  restore(spaceId: string): Promise<number> {
+    const result = this.queue.then(() => this.executeRestore(spaceId));
+    this.queue = result.then(
+      () => this.setState('COMPLETED'),
+      error => {
+        this.setState('FAILED');
+        this.errorHandlers.forEach(handler => handler(error));
       }
-    }
-
-    this.isProcessingQueue = false;
+    );
+    return result;
   }
 
-  private async executeRestore(spaceId: string): Promise<void> {
-    const space = await this.getSpaceWithRetry(spaceId);
-
-    console.log('[RestoreSpaceTransaction] Restoring space snapshot', {
-      id: spaceId,
-      name: space.name,
-      named: space.named,
-      urls: space.urls.length
-    });
+  private async executeRestore(spaceId: string): Promise<number> {
+    this.setState('INITIALIZING');
+    const space = await this.stateManager.getSpaceById(spaceId);
+    if (!space) throw new Error('Space not found');
+    if (space.isActive && space.windowId !== undefined) {
+      await this.windowManager.switchToWindow(space.windowId);
+      return space.windowId;
+    }
 
     this.stateManager.registerRestoreIntent(spaceId);
-
-    this.setState('CREATING_WINDOW');
-    const window = await this.createWindowWithRetry(space.urls);
-
-    if (!window?.id) {
-      this.stateManager.cancelRestoreIntent(spaceId, 'Failed to create window with valid ID');
-      throw new Error('Failed to create window with valid ID');
-    }
-
-    const windowId = window.id;
-    this.stateManager.attachWindowToRestore(spaceId, windowId);
-
+    let windowId: number | undefined;
     try {
-      console.log(`[RestoreSpaceTransaction] Activating space ${spaceId} with window ${windowId}`);
-      await this.stateManager.rekeySpace(spaceId, windowId);
-
-      // Space is keyed by permanentId (spaceId), not windowId
-      const restoredSpace = this.stateManager.getAllSpaces()[spaceId];
-      console.log('[RestoreSpaceTransaction] Activation result', {
-        id: restoredSpace?.id,
-        permanentId: restoredSpace?.permanentId,
-        name: restoredSpace?.name,
-        named: restoredSpace?.named,
-        windowId: restoredSpace?.windowId
-      });
+      this.setState('CREATING_WINDOW');
+      // Never silently retry with just the first URL: a partial window would
+      // replace the saved list the next time it is synchronized.
+      const created = await this.windowManager.createWindow(space.urls);
+      windowId = created.id;
+      if (windowId === undefined) throw new Error('Window creation returned without id');
+      this.stateManager.attachWindowToRestore(spaceId, windowId);
+      await this.stateManager.rekeySpace(spaceId, windowId, created.tabs);
+      return windowId;
     } catch (error) {
-      this.stateManager.cancelRestoreIntent(spaceId, error instanceof Error ? error.message : 'Restore failed');
-      await this.cleanupFailedRestoration(windowId);
-      throw error;
-    }
-  }
-
-  private async cleanupFailedRestoration(windowId: number): Promise<void> {
-    try {
-      await this.windowManager.closeWindow(windowId);
-    } catch (cleanupError) {
-      console.error('Failed to cleanup window after restore failure:', cleanupError);
-    }
-  }
-
-  private async getSpaceWithRetry(spaceId: string, maxRetries = 3): Promise<Space> {
-    let lastError: Error | null = null;
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        const space = await this.stateManager.getSpaceById(spaceId);
-        if (space) {
-          return space;
-        }
-        throw new Error(`Space not found: ${spaceId}`);
-      } catch (error) {
-        lastError = error as Error;
-        if (attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
-        }
+      this.stateManager.cancelRestoreIntent(
+        spaceId,
+        error instanceof Error ? error.message : 'Restore failed'
+      );
+      if (windowId !== undefined) {
+        await this.windowManager.closeWindow(windowId).catch(cleanupError => {
+          console.error('Failed to clean up window after restore failure:', cleanupError);
+        });
       }
-    }
-
-    throw lastError || new Error(`Failed to retrieve space after ${maxRetries} attempts`);
-  }
-
-  private async createWindowWithRetry(urls: string[]): Promise<chrome.windows.Window> {
-    try {
-      return await this.windowManager.createWindow(urls, {
-        focused: true,
-        state: 'normal'
-      });
-    } catch (error) {
-      console.error('Window creation failed, retrying with single tab:', error);
-      return await this.windowManager.createWindow([urls[0]], {
-        focused: true,
-        state: 'normal'
-      });
+      throw error;
     }
   }
 }

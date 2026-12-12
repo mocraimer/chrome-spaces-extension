@@ -8,7 +8,7 @@ import { Space, WindowBounds } from '@/shared/types/Space';
 import { DEFAULT_SPACE_NAME } from '@/shared/constants';
 import { PerformanceTrackingService, MetricCategories } from './performance/PerformanceTrackingService';
 import { generateUUID } from '@/shared/utils/uuid';
-import { preserveSpaceIdentity } from '@/shared/utils/spaceHelpers';
+import { isRestorableUrl, preserveSpaceIdentity } from '@/shared/utils/spaceHelpers';
 import { RestoreRegistry, RestoreSnapshot } from './types/RestoreRegistry';
 
 export interface StateCache<T = unknown> {
@@ -20,7 +20,6 @@ export interface StateCache<T = unknown> {
 export class StateManager implements IStateManager {
   // Configuration constants
   private static readonly CONFIG = {
-    CACHE_TTL_MS: 5 * 60 * 1000,
     INCREMENTAL_UPDATE_THRESHOLD: 10,
     BROADCAST_DEBOUNCE_MS: 100,
     MAX_BROADCAST_QUEUE: 50,
@@ -47,19 +46,19 @@ export class StateManager implements IStateManager {
 
   // Fast lookup: windowId -> permanentId (rebuilt on sync)
   private windowToSpaceMap = new Map<number, string>();
+  // Browser IDs survive worker suspension, but not a browser restart. Keep them
+  // in storage.session, never in the user's saved tab records.
+  private sessionTabIds: Record<number, Array<number | null>> = {};
 
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
   private updateLock = new Map<string, Promise<void>>();
   private lockResolvers = new Map<string, () => void>();
 
-  // Track spaces that were recently restored and need protection from validation
-  // Map: permanentId -> { windowId, restoredAt, originalName }
-  private recentlyRestoredSpaces = new Map<string, { windowId: number; restoredAt: number; originalName: string }>();
-
   // Synchronization coordination to prevent concurrent sync operations
   private syncInProgress = false;
   private pendingSyncRequest = false;
+  private syncCompletion?: Promise<void>;
 
   // Cache state
   private stateCache: Map<string, StateCache> = new Map();
@@ -253,6 +252,8 @@ export class StateManager implements IStateManager {
 
     for (const [permId, space] of candidates) {
       const { score, reason, breakdown } = this.calculateMatchScore(window, windowUrls, windowDomains, space);
+      // The named-space bonus can put a URL match above the direct ID score.
+      if (breakdown.directId) return { permId, space, score, reason };
 
       // Use lower threshold for named spaces only if there's content overlap
       // This protects named spaces from being lost but prevents random matches
@@ -307,30 +308,6 @@ export class StateManager implements IStateManager {
     }
 
     return Object.keys(diff).length > 0 ? diff : null;
-  }
-
-  /**
-   * Gets state from cache or source
-   */
-  private async getStateWithCache<T>(
-    key: string,
-    fetchFn: () => Promise<T>
-  ): Promise<T> {
-    const cached = this.stateCache.get(key);
-    const now = Date.now();
-
-    if (cached && now - cached.timestamp < StateManager.CONFIG.CACHE_TTL_MS) {
-      return cached.data as T;
-    }
-
-    const data = await fetchFn();
-    this.stateCache.set(key, {
-      timestamp: now,
-      data,
-      version: (cached?.version || 0) + 1
-    });
-
-    return data;
   }
 
   /**
@@ -501,35 +478,18 @@ export class StateManager implements IStateManager {
       customNames: Object.entries(this.closedSpaces).map(([id, space]) => ({ id, name: space.name, named: space.named }))
     });
 
-    // CRITICAL FIX: Reset all active states on startup
-    // This ensures no stale active states persist across Chrome restarts
-    console.log('[StateManager] Resetting active states on startup');
-    const updatedSpaces: Record<string, Space> = {};
-    for (const [spaceId, space] of Object.entries(this.spaces)) {
-      updatedSpaces[spaceId] = {
-        ...space,
-        // CRITICAL: Explicitly preserve identity fields during reset
-        name: space.name,
-        named: space.named,
-        permanentId: space.permanentId,
-        isActive: false, // Reset to false, synchronization will set true if valid
-        windowId: undefined, // Clear any stale window associations
-        lastSync: Date.now()
-      };
+    const session = await chrome.storage.session?.get('spaceTabIds');
+    this.sessionTabIds = session?.spaceTabIds ?? {};
+    let reset = false;
+    for (const [id, space] of Object.entries(this.spaces)) {
+      // A browser restart clears storage.session. Never trust a recycled ID
+      // from IndexedDB alone, even if the window has the same bounds.
+      if (space.windowId !== undefined && this.sessionTabIds[space.windowId]) continue;
+      this.spaces[id] = { ...space, isActive: false, windowId: undefined, lastSync: Date.now() };
+      reset = true;
     }
-
-    // Update in-memory state
-    this.spaces = updatedSpaces;
-
-    // Clear the window mapping on startup (will be rebuilt during sync)
-    this.windowToSpaceMap.clear();
-
-    // Save the reset state to storage immediately
-    if (Object.keys(updatedSpaces).length > 0) {
-      console.log('[StateManager] Saving reset state to storage...');
-      await this.storageManager.saveSpaces(this.spaces);
-      console.log(`[StateManager] ✅ Reset ${Object.keys(updatedSpaces).length} spaces to inactive state`);
-    }
+    this.rebuildWindowMapping();
+    if (reset) await this.storageManager.saveSpaces(this.spaces);
 
     this.initialized = true;
     console.log('[StateManager] ========== INITIALIZATION COMPLETE ==========');
@@ -614,39 +574,6 @@ export class StateManager implements IStateManager {
     return true;
   }
 
-  /**
-   * Mark a space as recently restored to protect it from premature validation.
-   * This gate prevents synchronization from interfering before tabs fully load.
-   */
-  private markSpaceAsRestored(spaceId: string, windowId: number, originalName: string): void {
-    console.log(`[StateManager] Marking space ${spaceId} (window ${windowId}) as recently restored with name "${originalName}"`);
-    this.recentlyRestoredSpaces.set(spaceId, {
-      windowId,
-      restoredAt: Date.now(),
-      originalName
-    });
-  }
-
-  /**
-   * Clear the restoration gate for a space and clean up window restoration marker.
-   * Called after successful validation during synchronization.
-   */
-  private clearRestorationGate(spaceId: string): void {
-    const restorationInfo = this.recentlyRestoredSpaces.get(spaceId);
-    if (restorationInfo) {
-      console.log(`[StateManager] ✅ Clearing restoration gate for space ${spaceId} - validation successful`);
-      this.recentlyRestoredSpaces.delete(spaceId);
-      this.restoreRegistry.finalize(restorationInfo.windowId);
-    }
-  }
-
-  /**
-   * Check if a space is recently restored and should skip validation.
-   */
-  private isRecentlyRestored(spaceId: string): boolean {
-    return this.recentlyRestoredSpaces.has(spaceId);
-  }
-
   getAllSpaces(): Record<string, Space> {
     return { ...this.spaces };
   }
@@ -665,19 +592,20 @@ export class StateManager implements IStateManager {
    * Get space by ID from either active or closed spaces
    */
   async getSpaceById(spaceId: string): Promise<Space | null> {
-    return this.getStateWithCache(`space:${spaceId}`, async () => {
-      const space = this.spaces[spaceId] || this.closedSpaces[spaceId];
-      return space || null;
-    });
+    return this.getSpaceByPermanentId(spaceId);
   }
 
   /**
-   * Acquire a lock for a specific space ID to prevent race conditions
-   * @param spaceId - The space ID to lock
+   * Storage writes replace whole collections, so even edits to different spaces
+   * must take the same lock until the saved snapshot is published in memory.
+   * @param spaceId - The lock key
    * @param timeoutMs - Maximum time to wait for lock acquisition (default: CONFIG.LOCK_TIMEOUT_MS)
    * @throws Error if lock acquisition times out
    */
-  private async acquireLock(spaceId: string, timeoutMs = StateManager.CONFIG.LOCK_TIMEOUT_MS): Promise<void> {
+  private async acquireLock(
+    spaceId = 'state',
+    timeoutMs = StateManager.CONFIG.LOCK_TIMEOUT_MS
+  ): Promise<void> {
     const startTime = Date.now();
 
     // Wait for any existing lock to be released, with timeout
@@ -700,7 +628,7 @@ export class StateManager implements IStateManager {
     this.lockResolvers.set(spaceId, resolveFunc!);
   }
 
-  private releaseLock(spaceId: string): void {
+  private releaseLock(spaceId = 'state'): void {
     const resolver = this.lockResolvers.get(spaceId);
     if (resolver) {
       resolver(); // Release the lock
@@ -711,7 +639,7 @@ export class StateManager implements IStateManager {
 
   @PerformanceTrackingService.track(MetricCategories.STATE, 500)
   async updateSpaceWindow(spaceId: string, window: chrome.windows.Window): Promise<void> {
-    await this.acquireLock(spaceId);
+    await this.acquireLock();
 
     try {
       const space = await this.getSpaceById(spaceId);
@@ -757,7 +685,7 @@ export class StateManager implements IStateManager {
     } catch (error) {
       throw new Error(`Failed to update space window: ${(error as Error).message}`);
     } finally {
-      this.releaseLock(spaceId);
+      this.releaseLock();
     }
   }
 
@@ -908,13 +836,11 @@ export class StateManager implements IStateManager {
    * to ensure data is persisted before service worker termination
    */
   public async forceSave(): Promise<void> {
-    console.log('[StateManager] forceSave called - saving all state immediately');
+    await this.acquireLock();
     try {
       await this.storageManager.saveState(this.spaces, this.closedSpaces);
-      console.log('[StateManager] Force save completed successfully');
-    } catch (error) {
-      console.error('[StateManager] Force save failed:', error);
-      throw error;
+    } finally {
+      this.releaseLock();
     }
   }
 
@@ -964,26 +890,79 @@ export class StateManager implements IStateManager {
     return matchPercentage >= StateManager.CONFIG.URL_MATCH_THRESHOLD;
   }
 
+  private async saveSessionTabs(): Promise<void> {
+    const active: typeof this.sessionTabIds = {};
+    for (const windowId of this.windowToSpaceMap.keys()) {
+      active[windowId] = this.sessionTabIds[windowId] ?? [];
+    }
+    this.sessionTabIds = active;
+    try {
+      await chrome.storage.session?.set({ spaceTabIds: active });
+    } catch (error) {
+      // A session write must not roll back an already committed window.
+      console.warn('Could not save live window and tab IDs:', error);
+    }
+  }
+
+  private snapshotUrls(windowId: number, tabs: chrome.tabs.Tab[]): string[] {
+    const urls: string[] = [];
+    const ids: Array<number | null> = [];
+    for (const tab of tabs) {
+      const url = this.tabManager.getTabUrl(tab);
+      if (isRestorableUrl(url)) {
+        urls.push(url);
+        ids.push(tab.id ?? null);
+      }
+    }
+    if (tabs.length && tabs.every(tab => tab.url || tab.pendingUrl)) {
+      this.sessionTabIds[windowId] = ids;
+    }
+    return urls;
+  }
+
+  async handleTabRemoved(windowId: number, tabId: number): Promise<void> {
+    // The window may already be gone when getAll resolves. Correct the fallback
+    // snapshot first, by ID rather than URL (duplicate URLs are valid tabs).
+    await this.acquireLock();
+    try {
+      const space = this.getSpaceByWindowId(windowId);
+      const ids = this.sessionTabIds[windowId];
+      if (space && ids?.length === space.urls.length && ids.includes(tabId)) {
+        const urls = space.urls.filter((_, index) => ids[index] !== tabId);
+        this.sessionTabIds[windowId] = ids.filter(id => id !== tabId);
+        this.spaces[space.id] = { ...space, urls, domains: this.extractDomains(urls) };
+      }
+    } finally {
+      this.releaseLock();
+    }
+    await this.synchronizeWindowsAndSpaces();
+  }
+
   @PerformanceTrackingService.track(MetricCategories.STATE, 3000)
   async synchronizeWindowsAndSpaces(): Promise<void> {
-    // Prevent concurrent synchronization - queue subsequent requests
     if (this.syncInProgress) {
-      console.log('[StateManager] Sync already in progress, queuing request');
       this.pendingSyncRequest = true;
-      return;
+      return this.syncCompletion;
     }
-
     this.syncInProgress = true;
+    this.syncCompletion = this.runPendingSyncs();
+    return this.syncCompletion;
+  }
+
+  private async runPendingSyncs(): Promise<void> {
     try {
-      await this.performSynchronization();
+      do {
+        this.pendingSyncRequest = false;
+        await this.acquireLock();
+        try {
+          await this.performSynchronization();
+        } finally {
+          this.releaseLock();
+        }
+      } while (this.pendingSyncRequest);
     } finally {
       this.syncInProgress = false;
-      // Process any pending sync request that came in during execution
-      if (this.pendingSyncRequest) {
-        this.pendingSyncRequest = false;
-        console.log('[StateManager] Processing pending sync request');
-        await this.synchronizeWindowsAndSpaces();
-      }
+      this.syncCompletion = undefined;
     }
   }
 
@@ -1014,9 +993,6 @@ export class StateManager implements IStateManager {
     // Track which permanentIds are currently active (have open windows)
     const activePermIds = new Set<string>();
 
-    // Clear old window mapping - we'll rebuild it
-    this.windowToSpaceMap.clear();
-
     // =========================================================================
     // PHASE 1: Match windows to existing spaces
     // =========================================================================
@@ -1031,7 +1007,7 @@ export class StateManager implements IStateManager {
     // Also include closed spaces (especially named ones) as matching candidates
     // This helps recover named spaces after Chrome restarts
     for (const [permId, space] of Object.entries(this.closedSpaces)) {
-      if (!unmatchedSpaces.has(permId)) {
+      if (!unmatchedSpaces.has(permId) && !this.restoreRegistry.getByClosedSpaceId(permId)) {
         unmatchedSpaces.set(permId, space);
       }
     }
@@ -1050,8 +1026,9 @@ export class StateManager implements IStateManager {
       }
 
       // Get window's current tabs for matching
-      const tabs = await this.tabManager.getTabs(window.id);
-      const windowUrls = tabs.map(tab => this.tabManager.getTabUrl(tab)).filter(url => url && url.length > 0);
+      const tabs = window.tabs ?? (await this.tabManager.getTabs(window.id));
+      const windowUrls = this.snapshotUrls(window.id, tabs);
+      const snapshotReady = tabs.length > 0 && tabs.every(tab => tab.url || tab.pendingUrl);
       const windowDomains = this.extractDomains(windowUrls);
 
       // Use composite scoring to find best match
@@ -1074,8 +1051,8 @@ export class StateManager implements IStateManager {
           name: matchedSpace.name,
           named: matchedSpace.named,
           permanentId: matchedSpace.permanentId,
-          urls: windowUrls.length > 0 ? windowUrls : matchedSpace.urls,
-          domains: windowDomains.length > 0 ? windowDomains : matchedSpace.domains,
+          urls: snapshotReady ? windowUrls : matchedSpace.urls,
+          domains: snapshotReady ? windowDomains : matchedSpace.domains,
           windowId: window.id,
           sourceWindowId: window.id.toString(),
           lastKnownBounds: this.getWindowBounds(window),
@@ -1089,11 +1066,6 @@ export class StateManager implements IStateManager {
 
         // Remove from closedSpaces if it was there
         delete this.closedSpaces[permId];
-
-        // Clear restoration gate if applicable
-        if (this.isRecentlyRestored(permId) && windowUrls.length > 0) {
-          this.clearRestorationGate(permId);
-        }
       } else {
         // Create new space for this window
         const permId = generateUUID('space');
@@ -1148,15 +1120,8 @@ export class StateManager implements IStateManager {
     for (const { permId, space } of orphanedNamedSpaces) {
       console.log(`[StateManager] 📦 Preparing orphaned named space "${space.name}" for closure`);
 
-      const activeTabs = await this.storageManager.loadTabsForSpace(permId, 'active') || [];
-      let urls: string[] = activeTabs
-        .map(tab => tab.url)
-        .filter((url): url is string => !!url && !url.startsWith('chrome://'));
-
-      if (urls.length === 0 && space.urls && space.urls.length > 0) {
-        console.log(`[StateManager] Using existing space URLs as fallback: ${space.urls.length} tabs`);
-        urls = space.urls;
-      }
+      // Legacy active tab rows can predate later edits. Use the live snapshot.
+      const urls = space.urls.filter(isRestorableUrl);
 
       const closedSpace: Space = {
         ...space,
@@ -1190,18 +1155,7 @@ export class StateManager implements IStateManager {
     // save fails, the current in-memory state remains available for retry.
     try {
       for (const { permId, urls } of closedSpacesUpdates) {
-        await this.storageManager.saveTabsForSpace(
-          permId,
-          'closed',
-          urls.map((url, index) => ({
-            id: generateUUID('tab'),
-            spaceId: permId,
-            kind: 'closed' as const,
-            url,
-            index,
-            createdAt: Date.now()
-          }))
-        );
+        await this.saveClosedTabs(permId, urls);
       }
 
       await this.storageManager.saveState(nextSpaces, nextClosedSpaces);
@@ -1212,6 +1166,8 @@ export class StateManager implements IStateManager {
 
     this.spaces = nextSpaces;
     this.closedSpaces = nextClosedSpaces;
+    this.rebuildWindowMapping();
+    await this.saveSessionTabs();
 
     try {
       for (const { permId } of closedSpacesUpdates) {
@@ -1252,7 +1208,7 @@ export class StateManager implements IStateManager {
 
   @PerformanceTrackingService.track(MetricCategories.STATE, 300)
   async setSpaceName(spaceId: string, name: string): Promise<void> {
-    await this.acquireLock(spaceId);
+    await this.acquireLock();
 
     try {
       const trimmedName = name.trim().replace(/\s+/g, ' ');
@@ -1271,14 +1227,10 @@ export class StateManager implements IStateManager {
       // Check if space exists, if not try synchronizing first
       let space = await this.getSpaceById(spaceId);
       if (!space) {
-        // Space might not exist yet, synchronize windows and spaces
-        await this.synchronizeWindowsAndSpaces();
+        // Already holding the state lock: run the reconciliation directly.
+        await this.performSynchronization();
 
-        // Invalidate cache to force fresh lookup after sync
-        this.invalidateCache(`space:${spaceId}`);
-
-        // Check directly in memory state after sync (don't use cache)
-        space = this.spaces[spaceId] || this.closedSpaces[spaceId] || null;
+        space = this.getSpaceByPermanentId(spaceId);
 
         if (!space) {
           console.error(`[StateManager] Space not found: ${spaceId}. Available spaces: ${Object.keys(this.spaces).join(', ')}`);
@@ -1310,9 +1262,6 @@ export class StateManager implements IStateManager {
         this.invalidateCache('closedSpaces');
       }
 
-      // Invalidate specific space cache
-      this.invalidateCache(`space:${spaceId}`);
-
       // Send update with appropriate priority
       const update: QueuedStateUpdate = {
         id: Date.now().toString(),
@@ -1332,7 +1281,7 @@ export class StateManager implements IStateManager {
       (newError as any).cause = error;
       throw newError;
     } finally {
-      this.releaseLock(spaceId);
+      this.releaseLock();
     }
   }
 
@@ -1354,7 +1303,7 @@ export class StateManager implements IStateManager {
   async createSpace(windowId: number, spaceName?: string, options?: { name?: string; named?: boolean }): Promise<void> {
     // Generate a permanent ID for the new space
     const permId = generateUUID('space');
-    await this.acquireLock(permId);
+    await this.acquireLock();
 
     try {
       if (this.restoreRegistry.isWindowRestoring(windowId)) {
@@ -1389,7 +1338,7 @@ export class StateManager implements IStateManager {
         await new Promise(resolve => setTimeout(resolve, 200));
         tabs = await this.tabManager.getTabs(windowId);
       }
-      const urls = tabs.map(tab => this.tabManager.getTabUrl(tab)).filter(url => url && url.length > 0);
+      const urls = this.snapshotUrls(windowId, tabs);
       const domains = this.extractDomains(urls);
 
       // Get window bounds for future matching
@@ -1434,19 +1383,43 @@ export class StateManager implements IStateManager {
       // Atomic update
       this.spaces[permId] = newSpace;
       this.windowToSpaceMap.set(windowId, permId);
-      
       await this.storageManager.saveSpaces(this.spaces);
+      await this.saveSessionTabs();
 
       this.broadcastStateUpdate();
     } catch (error) {
       throw new Error(`Failed to create space: ${(error as Error).message}`);
     } finally {
-      this.releaseLock(permId);
+      this.releaseLock();
     }
   }
 
   @PerformanceTrackingService.track(MetricCategories.STATE, 1000)
   async closeSpace(windowId: number): Promise<void> {
+    await this.acquireLock();
+    try {
+      await this.closeWindowSpace(windowId);
+    } finally {
+      this.releaseLock();
+    }
+  }
+
+  private async saveClosedTabs(spaceId: string, urls: string[]): Promise<void> {
+    await this.storageManager.saveTabsForSpace(
+      spaceId,
+      'closed',
+      urls.map((url, index) => ({
+        id: generateUUID('tab'),
+        spaceId,
+        kind: 'closed',
+        url,
+        index,
+        createdAt: Date.now(),
+      }))
+    );
+  }
+
+  private async closeWindowSpace(windowId: number): Promise<void> {
     console.log(`[StateManager] closeSpace called for windowId: ${windowId}`);
     
     // Look up space by windowId using mapping
@@ -1463,21 +1436,19 @@ export class StateManager implements IStateManager {
       return;
     }
 
-    // Clean up window mapping
-    this.windowToSpaceMap.delete(windowId);
-
-    // Only save named spaces to closedSpaces. Unnamed spaces are discarded completely.
+    const remaining = { ...this.spaces };
+    delete remaining[permId];
     if (!space.named) {
-      console.log(`[StateManager] Space is unnamed - discarding without saving to closedSpaces`);
-      delete this.spaces[permId];
-      // Delete active tabs for this space
+      await this.storageManager.saveSpaces(remaining);
+      this.spaces = remaining;
+      this.windowToSpaceMap.delete(windowId);
+      await this.saveSessionTabs();
       await this.storageManager.deleteTabsForSpace(permId, 'active');
-      // Save updated spaces (with unnamed space removed)
-      await this.storageManager.saveSpaces(this.spaces);
+      this.broadcastStateUpdate();
       return;
     }
 
-    // Snapshot current tabs and filter out chrome://
+    // A removed window has no queryable tabs; use its last complete snapshot.
     let tabs: chrome.tabs.Tab[] = [];
     try {
       tabs = await this.tabManager.getTabs(windowId);
@@ -1485,49 +1456,24 @@ export class StateManager implements IStateManager {
       console.log('[StateManager] Could not retrieve tabs from window (likely already closed):', error);
     }
 
-    let urls = tabs
-      .map(tab => this.tabManager.getTabUrl(tab))
-      .filter(url => url && !url.startsWith('chrome://'));
+    const snapshotReady = tabs.length > 0 && tabs.every(tab => tab.url || tab.pendingUrl);
+    const urls = (
+      snapshotReady ? tabs.map(tab => this.tabManager.getTabUrl(tab)) : space.urls
+    ).filter(isRestorableUrl);
 
-    // Fallback to existing space URLs if window is already closed
-    if (urls.length === 0 && space.urls && space.urls.length > 0) {
-      console.log('[StateManager] Using existing space URLs as fallback:', space.urls.length, 'tabs');
-      urls = space.urls;
-    }
-
-    // Move from active to closed (keep same permanentId!)
-    delete this.spaces[permId];
     const closedSpace = preserveSpaceIdentity(space, {
       urls,
       windowId: undefined,
-      isActive: false
+      isActive: false,
     });
-    this.closedSpaces[permId] = closedSpace;
-
-    console.log(`[StateManager] Closed space data:`);
-    console.log(`  - permanentId: ${permId}`);
-    console.log(`  - Name: "${closedSpace.name}"`);
-    console.log(`  - Named: ${closedSpace.named}`);
-    console.log(`  - URLs: ${closedSpace.urls.length} tabs`);
-
-    // Persist tabs for the closed space and update stores atomically-ish
-    await Promise.all([
-      this.storageManager.saveTabsForSpace(
-        permId,
-        'closed',
-        urls.map((url, index) => ({
-          id: generateUUID('tab'),
-          spaceId: permId,
-          kind: 'closed',
-          url,
-          index,
-          createdAt: Date.now()
-        }))
-      ),
-      this.storageManager.deleteTabsForSpace(permId, 'active'),
-      this.storageManager.saveSpaces(this.spaces),
-      this.storageManager.saveClosedSpaces(this.closedSpaces)
-    ]);
+    const closed = { ...this.closedSpaces, [permId]: closedSpace };
+    await this.saveClosedTabs(permId, urls);
+    await this.storageManager.saveState(remaining, closed);
+    this.spaces = remaining;
+    this.closedSpaces = closed;
+    this.windowToSpaceMap.delete(windowId);
+    await this.saveSessionTabs();
+    await this.storageManager.deleteTabsForSpace(permId, 'active');
 
     // Queue the state update for broadcasting
     await this.updateQueue.enqueue({
@@ -1546,157 +1492,35 @@ export class StateManager implements IStateManager {
 
   @PerformanceTrackingService.track(MetricCategories.STATE, 2000)
   async restoreSpace(spaceId: string, windowId?: number): Promise<void> {
-    // spaceId is now permanentId
-    const permId = spaceId;
-    await this.acquireLock(permId);
-
-    try {
-      // Look up space by permanentId
-      let space = this.closedSpaces[permId];
-      let fromClosedSpaces = true;
-
-      if (!space) {
-        // Check if it's an inactive space in the spaces object
-        space = this.spaces[permId];
-        fromClosedSpaces = false;
-
-        if (!space) {
-          throw new Error(`Space not found: ${permId}`);
-        }
-
-        // If space is already active, don't need to restore
-        if (space.isActive) {
-          console.log(`[StateManager] Space ${permId} is already active, skipping restore`);
-          return;
-        }
-      }
-
-      // Register restoration intent
-      if (windowId) {
-        this.attachWindowToRestore(permId, windowId);
-      }
-
-      // If restoring from closed, reconstruct URLs from tabs store
-      let urls = space.urls || [];
-      if (fromClosedSpaces) {
-        const closedTabs = await this.storageManager.loadTabsForSpace(permId, 'closed');
-        if (closedTabs && closedTabs.length) {
-          urls = closedTabs
-            .sort((a: any, b: any) => (a.index ?? 0) - (b.index ?? 0))
-            .map((t: any) => t.url);
-        }
-      }
-
-      // Update space - keep same permanentId, just update windowId
-      const updatedSpace = preserveSpaceIdentity(space, {
-        urls,
-        windowId: windowId,
-        isActive: true
-      });
-
-      console.log(`[StateManager] Restored space data:`);
-      console.log(`  - permanentId: ${permId}`);
-      console.log(`  - Name: "${updatedSpace.name}"`);
-      console.log(`  - Named: ${updatedSpace.named}`);
-      console.log(`  - URLs: ${updatedSpace.urls.length} tabs`);
-      console.log(`  - windowId: ${windowId}`);
-
-      // Validate state transition
-      this.validateStateTransition(space, updatedSpace);
-
-      // Move from closedSpaces to spaces (same key!)
-      if (fromClosedSpaces) {
-        delete this.closedSpaces[permId];
-      }
-      this.spaces[permId] = updatedSpace;
-
-      // Update window mapping
-      if (windowId) {
-        this.windowToSpaceMap.set(windowId, permId);
-      }
-
-      // Handle tab storage
-      if (fromClosedSpaces) {
-        const closedTabs = await this.storageManager.loadTabsForSpace(permId, 'closed');
-        if (closedTabs && closedTabs.length) {
-          await Promise.all([
-            this.storageManager.saveTabsForSpace(
-              permId,
-              'active',
-              closedTabs.map((t, idx) => ({
-                id: generateUUID('tab'),
-                spaceId: permId,
-                kind: 'active',
-                url: t.url,
-                index: idx,
-                createdAt: Date.now()
-              }))
-            ),
-            this.storageManager.deleteTabsForSpace(permId, 'closed')
-          ]);
-        }
-      }
-
-      // Save updates atomically
-      await Promise.all([
-        this.storageManager.saveSpaces(this.spaces),
-        this.storageManager.saveClosedSpaces(this.closedSpaces)
-      ]);
-
-      // CRITICAL: Mark space as recently restored to protect from premature validation
-      // This gate prevents synchronization from destroying the restored space before tabs load
-      if (windowId) {
-        this.markSpaceAsRestored(permId, windowId, updatedSpace.name);
-      }
-
-      // Queue the state update for broadcasting
-      await this.updateQueue.enqueue({
-        id: `restore-space-${permId}-${Date.now()}`,
-        type: MessageTypes.SPACE_UPDATED,
-        payload: {
-          spaceId: permId,
-          space: updatedSpace,
-          action: 'restored'
-        },
-        priority: StateUpdatePriority.HIGH
-      });
-
-      this.broadcastStateUpdate();
-      console.log(`[StateManager] ✅ Restored space ${spaceId} (from ${fromClosedSpaces ? 'closedSpaces' : 'inactive spaces'})`);
-    } catch (error) {
-      throw new Error(`Failed to restore space: ${(error as Error).message}`);
-    } finally {
-      this.releaseLock(spaceId);
-    }
+    const space = this.getSpaceByPermanentId(spaceId);
+    if (!space) throw new Error(`Space not found: ${spaceId}`);
+    if (space.isActive) return;
+    if (windowId === undefined) throw new Error('Restoration requires a window');
+    await this.rekeySpace(spaceId, windowId);
   }
 
   async deleteClosedSpace(spaceId: string): Promise<void> {
-    const space = this.closedSpaces[spaceId];
-    if (!space) {
-      throw new Error('Closed space not found');
+    await this.acquireLock();
+    try {
+      if (!this.closedSpaces[spaceId]) throw new Error('Closed space not found');
+      const remaining = { ...this.closedSpaces };
+      delete remaining[spaceId];
+      await this.storageManager.saveClosedSpaces(remaining);
+      this.closedSpaces = remaining;
+      await this.storageManager.deleteTabsForSpace(spaceId, 'closed');
+      this.broadcastStateUpdate();
+    } finally {
+      this.releaseLock();
     }
-
-    delete this.closedSpaces[spaceId];
-    await this.storageManager.saveClosedSpaces(this.closedSpaces);
-    await this.storageManager.deleteTabsForSpace(spaceId, 'closed');
-    this.broadcastStateUpdate();
   }
 
-  /**
-   * Activates a closed/inactive space by associating it with a new window.
-   * Uses permanentId as the stable key (NOT windowId) to maintain consistency
-   * with the rest of the state management system.
-   *
-   * CRITICAL: This function was previously called "rekeySpace" and used windowId as key,
-   * which caused state corruption. The permanentId architecture requires spaces to be
-   * keyed by permanentId, with windowId only used for the windowToSpaceMap lookup.
-   */
-  async rekeySpace(oldSpaceId: string, newWindowId: number): Promise<void> {
-    // Use permanentId as the key - this is the stable identifier
-    // The oldSpaceId IS the permanentId in the new architecture
-    const permanentId = oldSpaceId;
-
-    await this.acquireLock(permanentId);
+  /** Activate a saved space without replacing its permanent ID with the new window ID. */
+  async rekeySpace(
+    permanentId: string,
+    newWindowId: number,
+    createdTabs?: chrome.tabs.Tab[]
+  ): Promise<void> {
+    await this.acquireLock();
 
     try {
       // Get the space from either active or closed spaces
@@ -1706,74 +1530,37 @@ export class StateManager implements IStateManager {
         throw new Error(`Space not found with permanentId: ${permanentId}`);
       }
 
-      console.log(`[StateManager] Activating space ${permanentId} with window ${newWindowId}`);
-      console.log(`[StateManager] Space being activated: name="${space.name}", named=${space.named}, permanentId=${space.permanentId}`);
-
-      // Create updated space - keep permanentId as the id (stable key!)
       const updatedSpace = preserveSpaceIdentity(space, {
-        id: permanentId,  // Keep permanentId as id - NOT windowId!
+        id: permanentId,
         sourceWindowId: newWindowId.toString(),
+        urls: space.urls.filter(isRestorableUrl),
         windowId: newWindowId,
-        isActive: true
+        isActive: true,
       });
 
-      console.log(`[StateManager] After preserveSpaceIdentity: name="${updatedSpace.name}", named=${updatedSpace.named}`);
-
-      // Update spaces - remove from closedSpaces, add to spaces (same permanentId key)
-      const updatedSpaces = { ...this.spaces };
+      this.validateStateTransition(space, updatedSpace);
+      const updatedSpaces = { ...this.spaces, [permanentId]: updatedSpace };
       const updatedClosedSpaces = { ...this.closedSpaces };
-
-      // Remove from closedSpaces if it was there
       delete updatedClosedSpaces[permanentId];
 
-      // Also clean up any stale entry in spaces (shouldn't exist but be safe)
-      delete updatedSpaces[permanentId];
-
-      // Add to active spaces with permanentId as key
-      updatedSpaces[permanentId] = updatedSpace;
-
-      // Update window-to-space mapping
-      this.windowToSpaceMap.set(newWindowId, permanentId);
-
-      // Update permanent ID mapping in storage
-      await this.storageManager.updatePermanentIdMapping(newWindowId, space.permanentId);
-
-      // Move tabs from closed to active
-      const closedTabs = await this.storageManager.loadTabsForSpace(permanentId, 'closed');
-      if (closedTabs?.length) {
-        await Promise.all([
-          this.storageManager.saveTabsForSpace(
-            permanentId,
-            'active',
-            closedTabs.map((t, idx) => ({
-              id: generateUUID('tab'),
-              spaceId: permanentId,
-              kind: 'active',
-              url: t.url,
-              index: idx,
-              createdAt: Date.now()
-            }))
-          ),
-          this.storageManager.deleteTabsForSpace(permanentId, 'closed')
-        ]);
-      }
-
-      // Save all changes atomically
-      await Promise.all([
-        this.storageManager.saveSpaces(updatedSpaces),
-        this.storageManager.saveClosedSpaces(updatedClosedSpaces)
-      ]);
-
-      // Update in-memory state
+      // The active record carries the live URL list. Commit both collections before
+      // publishing the new mapping or dropping any part of the recovery snapshot.
+      await this.storageManager.saveState(updatedSpaces, updatedClosedSpaces);
       this.spaces = updatedSpaces;
       this.closedSpaces = updatedClosedSpaces;
-
-      // CRITICAL: Mark space as recently restored using permanentId (not windowId!)
-      // This gate prevents synchronization from destroying the restored space before tabs load
-      this.markSpaceAsRestored(permanentId, newWindowId, space.name);
+      this.windowToSpaceMap.set(newWindowId, permanentId);
+      // windows.create returns tabs in URL order before navigation completes.
+      this.sessionTabIds[newWindowId] = createdTabs?.map(tab => tab.id ?? null) ?? [];
+      await this.saveSessionTabs();
+      this.restoreRegistry.finalize(newWindowId);
+      try {
+        await this.storageManager.deleteTabsForSpace(permanentId, 'closed');
+      } catch (error) {
+        // A cleanup failure must not make the caller close the committed window.
+        console.warn('Could not clear old closed tab records:', error);
+      }
 
       // Invalidate caches
-      this.invalidateCache(`space:${permanentId}`);
       this.invalidateCache('spaces');
       this.invalidateCache('closedSpaces');
 
@@ -1785,7 +1572,7 @@ export class StateManager implements IStateManager {
       console.error(`[StateManager] ${errorMessage}`);
       throw new Error(errorMessage);
     } finally {
-      this.releaseLock(permanentId);
+      this.releaseLock();
     }
   }
 
@@ -1793,18 +1580,18 @@ export class StateManager implements IStateManager {
    * Force reload spaces from storage
    */
   async reloadSpaces(): Promise<void> {
-    console.log('[StateManager] Reloading spaces from storage...');
-    this.spaces = await this.storageManager.loadSpaces();
-    this.closedSpaces = await this.storageManager.loadClosedSpaces();
-
-    this.invalidateCache('spaces');
-    this.invalidateCache('closedSpaces');
-
-    this.broadcastStateUpdate();
-    console.log('[StateManager] Spaces reloaded', {
-      spacesCount: Object.keys(this.spaces).length,
-      closedSpacesCount: Object.keys(this.closedSpaces).length
-    });
+    await this.acquireLock();
+    try {
+      const spaces = await this.storageManager.loadSpaces();
+      this.closedSpaces = await this.storageManager.loadClosedSpaces();
+      this.spaces = spaces;
+      this.rebuildWindowMapping();
+      this.invalidateCache('spaces');
+      this.invalidateCache('closedSpaces');
+      this.broadcastStateUpdate();
+    } finally {
+      this.releaseLock();
+    }
   }
 
   async renameSpace(windowId: number, name: string): Promise<void> {
@@ -1822,7 +1609,7 @@ export class StateManager implements IStateManager {
    */
   async addClosedSpace(space: Space): Promise<void> {
     const spaceId = space.id;
-    await this.acquireLock(spaceId);
+    await this.acquireLock();
 
     try {
       // Add to closed spaces
@@ -1849,7 +1636,7 @@ export class StateManager implements IStateManager {
 
       this.broadcastStateUpdate();
     } finally {
-      this.releaseLock(spaceId);
+      this.releaseLock();
     }
   }
 }
