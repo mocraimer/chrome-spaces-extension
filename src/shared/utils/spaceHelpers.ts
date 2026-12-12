@@ -1,5 +1,10 @@
 import { Space } from '@/shared/types/Space';
 
+// Internal browser pages cannot be replayed as ordinary tabs on restore.
+export function isRestorableUrl(url: string | undefined): url is string {
+  return !!url && !/^(chrome|edge):\/\//i.test(url);
+}
+
 /**
  * Preserve critical space identity and naming fields while applying updates.
  * This centralizes the logic for maintaining space identity across operations like

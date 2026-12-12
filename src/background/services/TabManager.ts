@@ -1,6 +1,7 @@
 import { TabManager as ITabManager } from '@/shared/types/Services';
 import { executeChromeApi } from '@/shared/utils';
 import { TAB_LOAD_TIMEOUT } from '@/shared/constants';
+import { isRestorableUrl } from '@/shared/utils/spaceHelpers';
 
 export class TabManager implements ITabManager {
   /**
@@ -177,15 +178,9 @@ export class TabManager implements ITabManager {
     );
   }
 
-  /**
-   * Get tab URL safely (handling chrome:// URLs)
-   */
   getTabUrl(tab: chrome.tabs.Tab): string {
-    // Chrome API doesn't expose URL for chrome:// pages
-    if (tab.url && !tab.url.startsWith('chrome://')) {
-      return tab.url;
-    }
-    return tab.pendingUrl || '';
+    if (isRestorableUrl(tab.url)) return tab.url;
+    return isRestorableUrl(tab.pendingUrl) ? tab.pendingUrl : '';
   }
 
   /**

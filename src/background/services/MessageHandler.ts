@@ -2,6 +2,7 @@ import { MessageHandler as IMessageHandler } from '@/shared/types/Services';
 import { WindowManager } from './WindowManager';
 import { TabManager } from './TabManager';
 import { StateManager } from './StateManager';
+import { RestoreSpaceTransaction } from './RestoreSpaceTransaction';
 import { ActionTypes, MessageTypes, CommandTypes } from '@/shared/constants';
 import { createError, typeGuards } from '@/shared/utils';
 
@@ -9,7 +10,8 @@ export class MessageHandler implements IMessageHandler {
   constructor(
     private windowManager: WindowManager,
     private tabManager: TabManager,
-    private stateManager: StateManager
+    private stateManager: StateManager,
+    private restoreTransaction = new RestoreSpaceTransaction(windowManager, stateManager)
   ) {
     chrome.commands.onCommand.addListener(this.handleCommand.bind(this));
   }
@@ -90,6 +92,9 @@ export class MessageHandler implements IMessageHandler {
       case ActionTypes.GET_ALL_SPACES:
         return this.handleGetAllSpaces();
       case ActionTypes.RENAME_SPACE:
+        if (!this.stateManager.getSpaceByWindowId(request.windowId)) {
+          throw new Error('Window not found. Reopen Spaces and try again.');
+        }
         await this.stateManager.renameSpace(request.windowId, request.name);
         return true;
       case ActionTypes.CLOSE_SPACE:
@@ -159,36 +164,9 @@ export class MessageHandler implements IMessageHandler {
     try {
       await this.stateManager.ensureInitialized();
 
-      const space = await this.stateManager.getSpaceById(spaceId);
-      if (!space) {
-        return { success: false, error: 'Invalid space' };
-      }
-
-      console.log(`[MessageHandler] Restoring space: ${space.name} (ID: ${spaceId})`);
-
-      this.stateManager.registerRestoreIntent(spaceId);
-
-      const window = await this.windowManager.createWindow(space.urls || []);
-      if (!window.id) {
-        this.stateManager.cancelRestoreIntent(spaceId, 'Window creation returned without id');
-        return { success: false, error: 'Failed to create window' };
-      }
-
-      const windowId = window.id;
-      this.stateManager.attachWindowToRestore(spaceId, windowId);
-
-      try {
-        await this.stateManager.restoreSpace(spaceId, windowId);
-        console.log(`[MessageHandler] ✅ Successfully restored space: ${space.name} (window ID: ${windowId})`);
-        return { success: true, windowId };
-      } catch (error) {
-        console.error(`[MessageHandler] Failed to restore space: ${error}`);
-        await this.windowManager.closeWindow(windowId);
-        this.stateManager.cancelRestoreIntent(spaceId, error instanceof Error ? error.message : 'restore failed');
-        throw error;
-      }
+      const windowId = await this.restoreTransaction.restore(spaceId);
+      return { success: true, windowId };
     } catch (error) {
-      this.stateManager.cancelRestoreIntent(spaceId, error instanceof Error ? error.message : 'restore failed');
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to restore space'
@@ -215,31 +193,14 @@ export class MessageHandler implements IMessageHandler {
     error?: string;
   }> {
     try {
-      // Create a new window with focus
-      const newWindow = await chrome.windows.create({
-        focused: true
-      });
+      // Move the existing tab as part of window creation, without a placeholder tab.
+      const newWindow = await chrome.windows.create({ tabId, focused: true });
 
       if (!newWindow.id) {
         return { success: false, error: 'Failed to create window' };
       }
 
       const windowId = newWindow.id;
-
-      // Move the tab to the new window
-      await chrome.tabs.move(tabId, { windowId, index: 0 });
-
-      // Close the default empty tab that Chrome creates in new windows
-      const windowTabs = await chrome.tabs.query({ windowId });
-      const emptyTabs = windowTabs.filter(t =>
-        t.id !== tabId &&
-        (t.url === 'chrome://newtab/' || t.url === 'about:blank' || !t.url)
-      );
-      for (const emptyTab of emptyTabs) {
-        if (emptyTab.id) {
-          await chrome.tabs.remove(emptyTab.id);
-        }
-      }
 
       // Use the normal default name. Space names should only become custom
       // names after an explicit rename.
@@ -296,6 +257,7 @@ export class MessageHandler implements IMessageHandler {
   }
 
   private async navigateSpaces(direction: 'next' | 'previous'): Promise<void> {
+    await this.stateManager.ensureInitialized();
     const spaces = Object.values(this.stateManager.getAllSpaces());
     if (spaces.length <= 1) return;
 

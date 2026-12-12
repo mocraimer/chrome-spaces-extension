@@ -268,9 +268,9 @@ describe('StateManager', () => {
     it('should close space and move it to closed spaces', async () => {
       await stateManager.closeSpace(testWindowId);
 
-      expect(storageManager.saveSpaces).toHaveBeenCalledWith({});
+      expect(storageManager.saveState).toHaveBeenCalledWith({}, expect.anything());
 
-      const closedSpacesCall = (storageManager.saveClosedSpaces as jest.Mock).mock.calls[0][0];
+      const closedSpacesCall = storageManager.saveState.mock.calls[0][1];
       expect(closedSpacesCall[testPermId]).toMatchObject({
         name: 'Test Space',
         isActive: false,
@@ -282,7 +282,7 @@ describe('StateManager', () => {
       windowManager.windowExists.mockResolvedValue(false);
       await stateManager.closeSpace(testWindowId);
 
-      const closedSpacesCall = (storageManager.saveClosedSpaces as jest.Mock).mock.calls[0][0];
+      const closedSpacesCall = storageManager.saveState.mock.calls[0][1];
       expect(closedSpacesCall[testPermId]).toBeDefined();
     });
 
@@ -303,10 +303,16 @@ describe('StateManager', () => {
 
       await stateManager.closeSpace(testWindowId);
 
-      const closedSpacesCall = (storageManager.saveClosedSpaces as jest.Mock).mock.calls[0][0];
-      expect(Object.keys(closedSpacesCall).length).toBeGreaterThanOrEqual(2);
+      const closedSpacesCall = storageManager.saveState.mock.calls[0][1];
+      expect(Object.keys(closedSpacesCall)).toHaveLength(2);
       expect(closedSpacesCall[existingClosedPermId]).toBeDefined();
       expect(closedSpacesCall[testPermId]).toBeDefined();
+    });
+
+    it('retains the last complete snapshot while tab URLs are unavailable', async () => {
+      tabManager.getTabs.mockResolvedValue([{ id: 1, windowId: testWindowId } as chrome.tabs.Tab]);
+      await stateManager.closeSpace(testWindowId);
+      expect(stateManager.getClosedSpaces()[testPermId].urls).toEqual(['https://example.com']);
     });
 
     it('should use space.urls fallback when getTabs returns empty', async () => {
@@ -428,6 +434,34 @@ describe('StateManager', () => {
     beforeEach(() => {
       tabManager.getTabs.mockResolvedValue([mockTab]);
       tabManager.getTabUrl.mockReturnValue('https://example.com');
+    });
+
+    it('applies tab removals by ID when the window vanishes before the next sync', async () => {
+      const tabs = [
+        { ...mockTab, id: 1, url: 'edge://newtab/' },
+        { ...mockTab, id: 2, url: 'https://first.test/' },
+        { ...mockTab, id: 3, url: 'https://other.test/' },
+        { ...mockTab, id: 4, url: 'https://first.test/' },
+      ];
+      tabManager.getTabUrl.mockImplementation(tab => tab.url || '');
+      windowManager.getAllWindows.mockResolvedValueOnce([{ ...mockWindow, tabs }]);
+      storageManager.loadSpaces.mockResolvedValue({});
+      storageManager.loadClosedSpaces.mockResolvedValue({});
+      await stateManager.initialize();
+      await stateManager.synchronizeWindowsAndSpaces();
+      const space = stateManager.getSpaceByWindowId(mockWindowId)!;
+      await stateManager.setSpaceName(space.id, 'Work');
+
+      windowManager.getAllWindows.mockResolvedValue([]);
+      tabManager.getTabs.mockResolvedValue([]);
+      await Promise.all([
+        stateManager.handleTabRemoved(mockWindowId, 2),
+        stateManager.closeSpace(mockWindowId),
+      ]);
+      expect(stateManager.getClosedSpaces()[space.id].urls).toEqual([
+        'https://other.test/',
+        'https://first.test/',
+      ]);
     });
 
     it('moves orphaned active spaces into closed storage', async () => {
@@ -1041,20 +1075,46 @@ describe('StateManager', () => {
       await stateManager.initialize();
     });
 
+    it('keeps closed tabs and the original mapping if persisting a restore fails', async () => {
+      storageManager.saveState.mockRejectedValueOnce(new Error('write failed'));
+      await expect(stateManager.rekeySpace(closedPermId, 123)).rejects.toThrow('write failed');
+      expect(storageManager.deleteTabsForSpace).not.toHaveBeenCalledWith(closedPermId, 'closed');
+      expect(stateManager.getClosedSpaces()[closedPermId].urls).toEqual(['https://example.com']);
+      expect(stateManager.getSpaceByWindowId(123)).toBeNull();
+      await stateManager.rekeySpace(closedPermId, 456);
+      expect(stateManager.getSpaceByWindowId(456)?.id).toBe(closedPermId);
+    });
+
+    it('does not roll back a different space renamed during a restore', async () => {
+      const other = createMockSpace('other', 'Before', { isActive: false });
+      storageManager.loadClosedSpaces.mockResolvedValue({
+        ...stateManager.getClosedSpaces(),
+        other,
+      });
+      await stateManager.reloadSpaces();
+      const restore = stateManager.rekeySpace(closedPermId, 123);
+      const rename = stateManager.setSpaceName(other.id, 'After');
+      await Promise.all([restore, rename]);
+      expect(stateManager.getClosedSpaces()[other.id].name).toBe('After');
+      expect(stateManager.getClosedSpaces()[closedPermId]).toBeUndefined();
+      expect(stateManager.getSpaceByWindowId(123)?.id).toBe(closedPermId);
+    });
+
     it('should move space from closed to active spaces', async () => {
       const newWindowId = 123;
       await stateManager.restoreSpace(closedPermId, newWindowId);
 
-      // Space keeps same permanentId but gets new windowId
-      expect(storageManager.saveSpaces).toHaveBeenCalledWith(
-        expect.objectContaining({ 
+      // Both collections are saved in the same transaction.
+      expect(storageManager.saveState).toHaveBeenCalledWith(
+        expect.objectContaining({
           [closedPermId]: expect.objectContaining({
             windowId: newWindowId,
-            isActive: true
-          }) 
-        })
+            sourceWindowId: String(newWindowId),
+            isActive: true,
+          }),
+        }),
+        {}
       );
-      expect(storageManager.saveClosedSpaces).toHaveBeenCalledWith({});
     });
 
     it('should handle non-existent closed space', async () => {
@@ -1067,7 +1127,7 @@ describe('StateManager', () => {
       await stateManager.restoreSpace(closedPermId, newWindowId);
       const after = Date.now();
 
-      const savedSpaces = (storageManager.saveSpaces as jest.Mock).mock.calls[0][0];
+      const savedSpaces = storageManager.saveState.mock.calls[0][0];
       const restoredSpace = savedSpaces[closedPermId];
 
       expect(restoredSpace.lastModified).toBeGreaterThanOrEqual(before);
@@ -1306,8 +1366,8 @@ describe('StateManager', () => {
       await stateManager.closeSpace(100);
 
       // Verify space was moved to closedSpaces
-      expect(storageManager.saveClosedSpaces).toHaveBeenCalled();
-      const saveClosedCall = (storageManager.saveClosedSpaces as jest.Mock).mock.calls[0][0];
+      expect(storageManager.saveState).toHaveBeenCalledWith({}, expect.anything());
+      const saveClosedCall = storageManager.saveState.mock.calls[0][1];
       expect(saveClosedCall[testPermId]).toBeDefined();
       expect(saveClosedCall[testPermId].name).toBe(spaceName);
       expect(saveClosedCall[testPermId].named).toBe(true);

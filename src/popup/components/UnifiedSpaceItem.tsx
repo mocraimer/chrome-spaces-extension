@@ -71,6 +71,8 @@ const SpaceItem: React.FC<SpaceItemProps> = memo(({
   }, [space.id, onDelete]);
 
   const handleEditKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // Editing keys must not also switch spaces or close the popup.
+    e.stopPropagation();
     if (e.key === 'Enter') {
       onSave();
     } else if (e.key === 'Escape') {
@@ -109,7 +111,8 @@ const SpaceItem: React.FC<SpaceItemProps> = memo(({
           ref={editInputRef}
           type="text"
           value={editingName}
-          onChange={(e) => onEditNameChange(e.target.value)}
+          onChange={e => onEditNameChange(e.target.value)}
+          onClick={event => event.stopPropagation()}
           onKeyDown={handleEditKeyDown}
           onBlur={onSave}
           className="edit-input"

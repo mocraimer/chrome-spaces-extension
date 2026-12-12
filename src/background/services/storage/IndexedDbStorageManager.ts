@@ -119,7 +119,8 @@ export class IndexedDbStorageManager implements IStorageManager {
 
       map[s.id] = {
         ...s,
-        urls  // Populate urls from tabs store
+        // A previous interrupted restore may have removed tab rows before committing.
+        urls: tabs.length ? urls : s.urls ?? [],
       } as Space;
     }
 
