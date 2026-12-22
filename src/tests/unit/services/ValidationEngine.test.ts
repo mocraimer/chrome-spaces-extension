@@ -40,7 +40,7 @@ describe.skip('ValidationEngine', () => {
       expect(result.isValid).toBe(false);
       expect(result.errors[0]).toEqual({
         code: 'INVALID_STRUCTURE',
-        message: 'Invalid export data structure'
+        message: 'This file is not a Chrome Spaces export. Choose a file made with Export Spaces.'
       });
     });
 

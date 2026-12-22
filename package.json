@@ -1,12 +1,13 @@
 {
   "name": "chrome-spaces",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "A Chrome extension for managing windows as workspaces",
   "private": true,
   "scripts": {
     "clean": "rm -rf build/ chrome-spaces.zip",
     "build": "npm run clean && cross-env NODE_ENV=production webpack --mode production --config webpack.config.ts",
     "build:zip": "cd build && zip -r ../chrome-spaces.zip .",
+    "screenshots": "npm run build && node scripts/store-screenshots.js",
     "dev": "npm run clean && cross-env NODE_ENV=development webpack --mode development --config webpack.config.ts",
     "watch": "webpack --watch --mode development",
     "lint": "eslint . --ext .ts,.tsx",

@@ -18,6 +18,7 @@ export interface SpacesListProps {
   currentWindowId: string | null;
   editingSpaceId: string | null;
   editingName: string;
+  editingError: string | null;
   showConfirmDelete: string | null;
   onSpaceAction: (action: SpaceAction) => void;
   getDisplayName: (space: Space) => string;
@@ -33,6 +34,7 @@ const UnifiedSpacesList: React.FC<SpacesListProps> = memo(({
   currentWindowId,
   editingSpaceId,
   editingName,
+  editingError,
   showConfirmDelete: _showConfirmDelete,
   onSpaceAction,
   getDisplayName,
@@ -86,6 +88,7 @@ const UnifiedSpacesList: React.FC<SpacesListProps> = memo(({
             isCurrent={isCurrent}
             isEditing={editingSpaceId === space.id}
             editingName={editingName}
+            editingError={editingError}
             onEdit={(space) => handleSpaceAction({ type: 'edit' }, space)}
             onSave={() => handleSpaceAction({ type: 'save' })}
             onCancel={() => handleSpaceAction({ type: 'cancel' })}

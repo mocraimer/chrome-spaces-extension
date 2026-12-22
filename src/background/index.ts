@@ -6,12 +6,12 @@ import { MessageHandler } from './services/MessageHandler';
 import { StateUpdateQueue } from './services/StateUpdateQueue';
 import { StateBroadcastService } from './services/StateBroadcastService';
 import { RestoreSpaceTransaction } from './services/RestoreSpaceTransaction';
+import { StartupRestore } from './services/StartupRestore';
 import { STARTUP_DELAY, RECOVERY_CHECK_DELAY, SESSION_RESTORE_RESYNC_DELAY } from '@/shared/constants';
 import { PerformanceMessageHandler } from './services/performance/PerformanceMessageHandler';
 import { PerformanceTrackingService, MetricCategories } from './services/performance/PerformanceTrackingService';
 import { StorageManager as IStorageManager } from '@/shared/types/Services';
 import { RestoreRegistry } from './services/types/RestoreRegistry';
-import { Space } from '@/shared/types/Space';
 
 class BackgroundService {
   private windowManager: WindowManager;
@@ -20,6 +20,7 @@ class BackgroundService {
   private stateManager: StateManager;
   private messageHandler: MessageHandler;
   private restoreTransaction: RestoreSpaceTransaction;
+  private startupRestore: StartupRestore;
   private restoreRegistry = new RestoreRegistry();
 
   constructor() {
@@ -54,6 +55,8 @@ class BackgroundService {
       this.windowManager,
       this.stateManager
     );
+
+    this.startupRestore = new StartupRestore(this.stateManager, this.restoreTransaction);
 
     this.messageHandler = new MessageHandler(
       this.windowManager,
@@ -182,19 +185,19 @@ class BackgroundService {
   @PerformanceTrackingService.track(MetricCategories.STATE, 2000)
   private async handleStartup(): Promise<void> {
     try {
+      await this.stateManager.ensureInitialized();
+      const openAtShutdown = await this.startupRestore.take();
+
       // Wait for Chrome to settle and restore tabs
       await this.delay(STARTUP_DELAY);
-
-      // Initialize state
-      await this.stateManager.ensureInitialized();
 
       // First sync pass - match Chrome-restored windows to existing spaces
       console.log('[Startup] First sync pass - matching restored windows to spaces...');
       await this.stateManager.synchronizeWindowsAndSpaces();
 
-      // Only restore named spaces that weren't matched by Chrome's session restore
-      console.log('[Startup] Restoring any remaining named spaces...');
-      await this.restoreSpaces();
+      // With auto-restore on, reopen the named spaces open at shutdown that
+      // Chrome's session restore did not bring back.
+      await this.startupRestore.restore(openAtShutdown);
 
       // Second sync pass after tabs have had time to fully load
       // Chrome session restore may take time to populate tab URLs
@@ -203,59 +206,6 @@ class BackgroundService {
       await this.stateManager.synchronizeWindowsAndSpaces();
     } catch (error) {
       console.error('Startup error:', error);
-    }
-  }
-
-  @PerformanceTrackingService.track(MetricCategories.WINDOW, 5000)
-  private async restoreSpaces(): Promise<void> {
-    try {
-      console.log('[Restore] ========== RESTORATION START ==========');
-
-      // Get all spaces that should be restored
-      const spacesToRestore: Array<{ id: string; space: Space; source: 'closed' | 'inactive' }> = [];
-
-      // 1. Check closedSpaces for named spaces
-      const closedSpaces = await this.stateManager.getClosedSpaces();
-      console.log(`[Restore] Checking closedSpaces: ${Object.keys(closedSpaces).length} total`);
-      for (const [id, space] of Object.entries(closedSpaces)) {
-        console.log(`[Restore]   - Closed space ${id}: named=${space.named}, name=${space.name}`);
-        if (space.named) {
-          spacesToRestore.push({ id, space, source: 'closed' });
-        }
-      }
-
-      // 2. Check spaces for named inactive spaces
-      const allSpaces = await this.stateManager.getAllSpaces();
-      console.log(`[Restore] Checking spaces: ${Object.keys(allSpaces).length} total`);
-      for (const [id, space] of Object.entries(allSpaces)) {
-        console.log(`[Restore]   - Space ${id}: named=${space.named}, isActive=${space.isActive}, name=${space.name}`);
-        if (space.named && !space.isActive) {
-          spacesToRestore.push({ id, space, source: 'inactive' });
-        }
-      }
-
-      console.log(`[Restore] Found ${spacesToRestore.length} named spaces to restore:`, spacesToRestore.map(s => ({ id: s.id, name: s.space.name, source: s.source })));
-
-      // Restore each named space using RestoreSpaceTransaction
-      // This properly creates windows and restores tabs
-      for (const { id, space, source } of spacesToRestore) {
-        console.log(`[Restore] Restoring ${source} space: ${space.name} (ID: ${id})`);
-        try {
-          await this.restoreTransaction.restore(id);
-          console.log(`[Restore] ✅ Successfully restored space: ${space.name}`);
-
-          // Verify the space was re-keyed
-          const allSpacesAfter = await this.stateManager.getAllSpaces();
-          console.log(`[Restore] After restoration, active spaces:`, Object.keys(allSpacesAfter).map(k => ({ id: k, name: allSpacesAfter[k].name, isActive: allSpacesAfter[k].isActive })));
-        } catch (error) {
-          console.error(`[Restore] ❌ Failed to restore space ${space.name}:`, error);
-        }
-      }
-
-      console.log(`[Restore] ✅ Completed restoration of ${spacesToRestore.length} named spaces`);
-      console.log('[Restore] ========== RESTORATION COMPLETE ==========');
-    } catch (error) {
-      console.error('[Restore] Error restoring spaces:', error);
     }
   }
 
@@ -269,26 +219,13 @@ class BackgroundService {
         await this.delay(STARTUP_DELAY);
         await this.stateManager.synchronizeWindowsAndSpaces();
       } else {
-        // For updates, browser updates, or when extension reloads in existing profile
-        // Check if there are named spaces that need restoration
-        console.log('[Install] Checking for named spaces to restore...');
-        const allSpaces = await this.stateManager.getAllSpaces();
-        const closedSpaces = await this.stateManager.getClosedSpaces();
-
-        const hasNamedSpaces = Object.values(allSpaces).some(s => s.named) ||
-                               Object.values(closedSpaces).some(s => s.named);
-
-        if (hasNamedSpaces) {
-          console.log('[Install] Found named spaces, triggering restoration...');
-          await this.delay(STARTUP_DELAY);
-          await this.restoreSpaces();
-          await this.delay(RECOVERY_CHECK_DELAY);
-          await this.stateManager.synchronizeWindowsAndSpaces();
-        } else {
-          console.log('[Install] No named spaces found, running normal synchronization...');
-          await this.delay(STARTUP_DELAY);
-          await this.stateManager.synchronizeWindowsAndSpaces();
-        }
+        // Updates and reloads follow the same auto-restore rule as a browser start.
+        const openAtShutdown = await this.startupRestore.take();
+        await this.delay(STARTUP_DELAY);
+        await this.stateManager.synchronizeWindowsAndSpaces();
+        await this.startupRestore.restore(openAtShutdown);
+        await this.delay(RECOVERY_CHECK_DELAY);
+        await this.stateManager.synchronizeWindowsAndSpaces();
       }
 
       console.log('[Install] ========== onInstalled COMPLETE ==========');

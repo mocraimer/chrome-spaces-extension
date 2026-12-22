@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Space } from '@/shared/types/Space';
+import { ActionTypes } from '@/shared/constants';
+import { ArrangeResult } from '@/shared/types/Services';
+import { loadGeneralSettings } from '@/shared/settings';
 import { RootState, AppDispatch } from '../store/types';
 import {
   fetchSpaces,
@@ -44,6 +47,12 @@ const UnifiedPopup: React.FC = () => {
 
   // State for error notifications
   const [moveError, setMoveError] = useState<string | null>(null);
+
+  // Settings page: ask before deleting a closed space (on unless the user turned it off)
+  const [confirmDeletion, setConfirmDeletion] = useState(true);
+
+  // Result of the last Arrange windows press
+  const [arrangeStatus, setArrangeStatus] = useState<string | null>(null);
 
   // Custom hooks for functionality
   const spaceManagement = useSpaceManagement();
@@ -105,6 +114,7 @@ const UnifiedPopup: React.FC = () => {
     };
 
     initializePopup();
+    loadGeneralSettings().then(settings => setConfirmDeletion(settings.confirmDeletion));
 
     // Cleanup: Ensure any pending actions are flushed before unmount
     return () => {
@@ -205,7 +215,11 @@ const UnifiedPopup: React.FC = () => {
         break;
       case 'delete':
         if (action.spaceId) {
-          spaceManagement.showDeleteConfirmation(action.spaceId);
+          if (confirmDeletion) {
+            spaceManagement.showDeleteConfirmation(action.spaceId);
+          } else {
+            spaceManagement.handleRemoveSpace(action.spaceId);
+          }
         }
         break;
       case 'save':
@@ -230,7 +244,19 @@ const UnifiedPopup: React.FC = () => {
       default:
         console.warn('Unknown space action:', action);
     }
-  }, [spaceManagement, handleMoveTabToNewSpace, handleMoveTabToExistingSpace]);
+  }, [spaceManagement, confirmDeletion, handleMoveTabToNewSpace, handleMoveTabToExistingSpace]);
+
+  const handleArrangeWindows = useCallback(async () => {
+    try {
+      const result: (ArrangeResult & { success: true }) | { success: false; error: string } | undefined =
+        await chrome.runtime.sendMessage({ action: ActionTypes.ARRANGE_WINDOWS });
+      if (!result?.success) throw new Error(result?.error || 'No response from Chrome Spaces');
+      setArrangeStatus(describeArrangement(result));
+    } catch (error) {
+      console.error('[UnifiedPopup] Arrange windows failed:', error);
+      setArrangeStatus("Couldn't arrange windows. Try again.");
+    }
+  }, []);
 
   // Handle confirmation dialogs
   const handleConfirmDelete = useCallback(() => {
@@ -276,7 +302,12 @@ const UnifiedPopup: React.FC = () => {
   }
 
   return (
-    <div className="popup-container" onKeyDown={navigation.handleKeyDown} tabIndex={0}>
+    <div
+      className="popup-container"
+      // The delete dialog handles its own keys.
+      onKeyDown={spaceManagement.showConfirmDelete ? undefined : navigation.handleKeyDown}
+      tabIndex={0}
+    >
       <SearchInput
         ref={searchInputRef}
         value={searchQuery}
@@ -292,6 +323,7 @@ const UnifiedPopup: React.FC = () => {
         currentWindowId={currentWindowId}
         editingSpaceId={spaceManagement.editingSpaceId}
         editingName={spaceManagement.editingName}
+        editingError={spaceManagement.editingError}
         showConfirmDelete={spaceManagement.showConfirmDelete}
         onSpaceAction={handleSpaceAction}
         getDisplayName={getDisplayName}
@@ -314,12 +346,33 @@ const UnifiedPopup: React.FC = () => {
         isDangerous={true}
       />
 
-      <div className="help-text">
-        Use ↑↓ to navigate, Enter to switch, F2 to rename, Esc to close
+      <div className="popup-footer">
+        <div className="help-text">
+          Use ↑↓ to navigate, Enter to switch, F2 to rename, Esc to close
+        </div>
+        <button
+          className="arrange-btn"
+          onClick={handleArrangeWindows}
+          data-testid="arrange-windows-btn"
+        >
+          Arrange windows
+        </button>
       </div>
+      {arrangeStatus && (
+        <div className="arrange-status" role="status" data-testid="arrange-status">
+          {arrangeStatus}
+        </div>
+      )}
     </div>
   );
 };
+
+function describeArrangement({ arranged, notArranged }: ArrangeResult): string {
+  if (arranged === 0) return 'No windows to arrange';
+  const tiled = `Arranged ${arranged} window${arranged === 1 ? '' : 's'}`;
+  if (notArranged === 0) return tiled;
+  return `${tiled}. ${notArranged} didn't fit and ${notArranged === 1 ? 'was' : 'were'} left as is.`;
+}
 
 
 export default UnifiedPopup; 

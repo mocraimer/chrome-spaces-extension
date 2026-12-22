@@ -72,6 +72,11 @@ export const globalStyles = `
     border-color: var(--primary-color);
   }
 
+  input[type='checkbox']:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+  }
+
   /* Lists */
   ul, ol {
     list-style: none;

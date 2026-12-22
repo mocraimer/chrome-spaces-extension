@@ -136,7 +136,7 @@ const styles = `
 
   .retry-button {
     background-color: var(--primary-color);
-    color: white;
+    color: var(--on-primary);
     padding: var(--spacing-sm) var(--spacing-md);
     border-radius: var(--border-radius-sm);
     font-weight: var(--font-weight-medium);

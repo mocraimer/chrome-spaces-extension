@@ -37,6 +37,7 @@ test-spaces-*/
 e2e-tests/stability-test-results/
 cucumber-report.html
 *.png
+!store-assets/screenshots/*.png
 test-results/enhanced-popup-Enhanced-Po-ac2c3--auto-focuses-on-popup-open-chromium/test-failed-1.png
 test-results/enhanced-popup-Enhanced-Po-ac2c3--auto-focuses-on-popup-open-chromium/test-failed-2.png
 test-results/enhanced-popup-Enhanced-Po-ac2c3--auto-focuses-on-popup-open-chromium/test-failed-3.png

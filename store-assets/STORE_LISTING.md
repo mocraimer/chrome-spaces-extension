@@ -4,44 +4,34 @@
 Chrome Spaces
 
 ## Short Description (≤132 chars, for promotional tiles)
-Turn every Chrome window into a named workspace. Switch, restore, and organize your browser with keyboard shortcuts.
+Name your browser windows, switch between them, and reopen closed ones with their tabs.
 
 ## Detailed Description (for the listing page)
-🚀 Chrome Spaces — Workspace Manager for Chrome
+Too many windows, and no idea which one holds what? Chrome Spaces lets you name every browser window, so you can find it, switch to it, or close it and bring it back later.
 
-Turn tab chaos into organized productivity. Chrome Spaces transforms every browser window into a named workspace ("space"), making it effortless to manage multiple projects, research sessions, or work contexts.
+WHAT YOU CAN DO
 
-✨ KEY FEATURES
+• Name a window: "Website redesign", "Research", "Lisbon trip". Each named window is a space.
+• Switch: open the popup and pick a space, or step through them with a keyboard shortcut.
+• Close and restore: close a named space when you're done for the day, then reopen it with its tabs from Recently Closed.
+• Search: type part of a name or web address to narrow the list.
+• Move a tab: send the tab you're on to another space, or to a new one.
+• Grid Arrange: click Arrange windows in the popup to tile your open windows across your main screen.
+• Import and export: save your spaces to a file as a backup, and bring back any you've deleted.
 
-• Named Workspaces — Give each Chrome window a meaningful name (e.g., "Project Alpha", "Research", "Personal")
-• Instant Switching — Jump between spaces with keyboard shortcuts (Ctrl+Shift+Left/Right)
-• Restore Closed Spaces — Accidentally closed a window? Restore it with all its tabs intact
-• Move Tabs Between Spaces — Easily relocate tabs to the right workspace
-• Fuzzy Search — Find any space instantly by typing, with keyboard navigation
-• Smart Matching — Chrome Spaces reconnects your windows after browser restarts
-• Import/Export — Back up and share your workspace configurations
-• Grid Arrange — Tile all your windows across your screen with one click
+KEYBOARD SHORTCUTS
 
-⌨️ KEYBOARD-FIRST DESIGN
+• Alt+Shift+A (Option+Shift+A on Mac): open the popup
+• Ctrl+Shift+Right or Left (Command+Shift on Mac): next or previous space
+• In the popup: arrow keys to choose, Enter to switch, F2 to rename
 
-• Alt+Shift+A — Open the Spaces popup
-• Ctrl+Shift+Left/Right — Navigate between spaces
-• Arrow keys — Browse through spaces in the popup
-• / — Focus the search bar
-• Enter — Switch to the selected space
+You can change the shortcuts, or add one for arranging windows, on your browser's extension shortcuts page. If a shortcut doesn't work, another extension may already use it; pick a different one there.
 
-🔒 PRIVACY-FIRST
+PRIVATE
 
-Chrome Spaces stores ALL data locally on your device. No accounts, no cloud, no tracking, no analytics. Your browsing data never leaves your browser.
+Your spaces are stored on your device. There is no account and no tracking, and the extension sends nothing to any server.
 
-💡 PERFECT FOR
-
-• Developers juggling multiple projects
-• Researchers managing topic-specific tab collections
-• Students organizing coursework by subject
-• Anyone who wants their browser to feel as organized as their desktop
-
-Built with TypeScript and React. Open source at https://github.com/mocraimer/chrome-spaces-extension
+Chrome Spaces is free and open source, and works in Chrome and Microsoft Edge: https://github.com/mocraimer/chrome-spaces-extension
 
 ## Category
 Productivity
@@ -55,9 +45,11 @@ https://github.com/mocraimer/chrome-spaces-extension/blob/main/PRIVACY_POLICY.md
 ## Support URL
 https://github.com/mocraimer/chrome-spaces-extension/issues
 
-## Screenshots Needed (1280x800 recommended)
-1. Main popup showing active spaces with tab counts
-2. Search functionality with keyboard navigation
-3. Closed spaces section with restore options
-4. Options/Settings page with import/export
-5. Keyboard shortcuts help overlay
+## Screenshots (1280x800)
+Regenerate them with `npm run screenshots`. Upload the files in `store-assets/screenshots/` in this order:
+
+1. `1-spaces.png`: "Every window, a named space"
+2. `2-search.png`: "Find any space as you type"
+3. `3-move-tab.png`: "Move a tab to the right space"
+4. `4-rename.png` (dark theme): "Rename a space in place"
+5. `5-settings.png`: "You decide what gets kept"

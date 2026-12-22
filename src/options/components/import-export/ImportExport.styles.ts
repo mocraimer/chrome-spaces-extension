@@ -8,7 +8,8 @@ export const Container = styled.div`
   gap: 1rem;
   padding: 1.5rem;
   border-radius: 8px;
-  background-color: var(--bg-secondary);
+  background-color: var(--background-secondary);
+  border: 1px solid var(--border-color);
 `;
 
 export const ButtonGroup = styled.div`
@@ -23,19 +24,19 @@ export const Button = styled.button`
   padding: 0.75rem 1.25rem;
   border: none;
   border-radius: 4px;
-  background-color: var(--primary);
-  color: var(--text-primary);
+  background-color: var(--primary-color);
+  color: var(--on-primary);
   font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.2s;
 
-  &:hover {
-    background-color: var(--primary-hover);
+  &:hover:not(:disabled) {
+    background-color: var(--primary-color-dark);
   }
 
   &:disabled {
-    background-color: var(--disabled);
+    opacity: 0.6;
     cursor: not-allowed;
   }
 `;
@@ -48,16 +49,18 @@ export const FeedbackMessage = styled.div<FeedbackMessageProps>`
   padding: 0.75rem;
   border-radius: 4px;
   background-color: ${({ type }) =>
-    type === 'success' ? 'var(--success-bg)' : 'var(--error-bg)'};
+    type === 'success' ? 'var(--success-background)' : 'var(--error-background)'};
   color: ${({ type }) =>
     type === 'success' ? 'var(--success-text)' : 'var(--error-text)'};
+  border-left: 4px solid
+    ${({ type }) => (type === 'success' ? 'var(--success-color)' : 'var(--error-color)')};
 `;
 
 export const LoadingIndicator = styled.div`
   display: inline-block;
   width: 1rem;
   height: 1rem;
-  border: 2px solid var(--text-primary);
+  border: 2px solid var(--on-primary);
   border-radius: 50%;
   border-top-color: transparent;
   animation: spin 1s linear infinite;

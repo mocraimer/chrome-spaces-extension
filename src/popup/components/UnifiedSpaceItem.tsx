@@ -7,6 +7,8 @@ export interface SpaceItemProps {
   isCurrent: boolean;
   isEditing: boolean;
   editingName: string;
+  /** Why the name being edited was not saved */
+  editingError?: string | null;
   onEdit: (space: Space) => void;
   onSave: () => void;
   onCancel: () => void;
@@ -26,6 +28,7 @@ const SpaceItem: React.FC<SpaceItemProps> = memo(({
   isCurrent,
   isEditing,
   editingName,
+  editingError,
   onEdit,
   onSave,
   onCancel,
@@ -38,6 +41,12 @@ const SpaceItem: React.FC<SpaceItemProps> = memo(({
   renderActions
 }) => {
   const editInputRef = useRef<HTMLInputElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // Keep the row that Enter acts on in view
+  useEffect(() => {
+    if (isSelected) rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isSelected]);
 
   // Auto-focus and select text when editing starts
   useEffect(() => {
@@ -101,23 +110,27 @@ const SpaceItem: React.FC<SpaceItemProps> = memo(({
 
   return (
     <div
+      ref={rowRef}
       className={spaceItemClasses}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
       data-testid={`space-item-${space.id}`}
     >
       {isEditing ? (
-        <input
-          ref={editInputRef}
-          type="text"
-          value={editingName}
-          onChange={e => onEditNameChange(e.target.value)}
-          onClick={event => event.stopPropagation()}
-          onKeyDown={handleEditKeyDown}
-          onBlur={onSave}
-          className="edit-input"
-          data-testid={`edit-input-${space.id}`}
-        />
+        <div className="space-edit" onClick={event => event.stopPropagation()}>
+          <input
+            ref={editInputRef}
+            type="text"
+            value={editingName}
+            onChange={e => onEditNameChange(e.target.value)}
+            onKeyDown={handleEditKeyDown}
+            onBlur={onSave}
+            className="edit-input"
+            aria-invalid={!!editingError}
+            data-testid={`edit-input-${space.id}`}
+          />
+          {editingError && <div className="edit-error" role="alert">{editingError}</div>}
+        </div>
       ) : (
         <>
           <div className="space-info">

@@ -12,7 +12,7 @@ export class ValidationEngine {
         isValid: false,
         errors: [{
           code: 'INVALID_STRUCTURE',
-          message: 'Invalid export data structure'
+          message: 'This file is not a Chrome Spaces export. Choose a file made with Export Spaces.'
         }]
       };
     }
@@ -75,7 +75,7 @@ export class ValidationEngine {
   }
 
   private validateSpace(space: Space, path: string): void {
-    if (!space.id) {
+    if (typeof space.id !== 'string' || !space.id) {
       this.errors.push({
         code: 'MISSING_SPACE_ID',
         message: 'Space ID is required',
@@ -83,7 +83,7 @@ export class ValidationEngine {
       });
     }
 
-    if (!space.name) {
+    if (typeof space.name !== 'string' || !space.name) {
       this.errors.push({
         code: 'MISSING_SPACE_NAME',
         message: 'Space name is required',

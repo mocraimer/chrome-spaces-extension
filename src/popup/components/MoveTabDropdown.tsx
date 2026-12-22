@@ -44,12 +44,17 @@ const MoveTabDropdown: React.FC<MoveTabDropdownProps> = memo(({
     setSelectedIndex(0);
   }, [isOpen, searchQuery]);
 
-  // Focus search input when dropdown opens
+  // Move focus into the open menu so its keys work
   useEffect(() => {
-    if (isOpen && showSearch && searchInputRef.current) {
-      searchInputRef.current.focus();
-    }
+    if (isOpen) (showSearch ? searchInputRef : dropdownRef).current?.focus();
   }, [isOpen, showSearch]);
+
+  // Keep the option that Enter acts on in view
+  useEffect(() => {
+    if (isOpen) {
+      dropdownRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [isOpen, selectedIndex]);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -144,6 +149,7 @@ const MoveTabDropdown: React.FC<MoveTabDropdownProps> = memo(({
           ref={dropdownRef}
           className="move-tab-dropdown"
           role="listbox"
+          tabIndex={-1}
           onKeyDown={handleKeyDown}
           data-testid="move-tab-dropdown"
         >

@@ -11,11 +11,6 @@ jest.mock('../../../popup/styles/ThemeProvider', () => ({
   }))
 }));
 
-// Mock import/export service hook to avoid initializing background services in unit tests
-jest.mock('../../../options/hooks/useImportExportService', () => ({
-  useImportExportService: jest.fn(() => null)
-}));
-
 const { useTheme } = require('../../../popup/styles/ThemeProvider') as { useTheme: jest.Mock };
 
 beforeEach(() => {

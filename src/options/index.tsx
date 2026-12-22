@@ -5,14 +5,6 @@ import { ThemeProvider } from '../popup/styles/ThemeProvider';
 import OptionsLayout from './components/layout/OptionsLayout';
 import { store } from './store';
 
-const Options: React.FC = () => {
-  return (
-    <div className="options-content">
-      <p>Configuration options will be available here.</p>
-    </div>
-  );
-};
-
 // Error Boundary component
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -55,9 +47,7 @@ const App: React.FC = () => (
   <ErrorBoundary>
     <Provider store={store}>
       <ThemeProvider>
-        <OptionsLayout>
-          <Options />
-        </OptionsLayout>
+        <OptionsLayout />
       </ThemeProvider>
     </Provider>
   </ErrorBoundary>
@@ -80,13 +70,6 @@ if (!container) {
 
 // Basic styles
 const styles = `
-  .options-content {
-    padding: var(--spacing-lg);
-    background-color: var(--background-secondary);
-    border-radius: var(--border-radius-lg);
-    box-shadow: var(--shadow-sm);
-  }
-
   .error-boundary {
     padding: var(--spacing-lg);
     text-align: center;
@@ -110,7 +93,7 @@ const styles = `
 
   .retry-button {
     background-color: var(--primary-color);
-    color: white;
+    color: var(--on-primary);
     padding: var(--spacing-sm) var(--spacing-md);
     border-radius: var(--border-radius-sm);
     font-weight: var(--font-weight-medium);

@@ -1,13 +1,9 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { isPlainObject } from '@reduxjs/toolkit';
+import { DEFAULT_GENERAL_SETTINGS, GeneralSettings } from '@/shared/settings';
 
 export interface SettingsState {
-  general: {
-    theme: 'light' | 'dark' | 'system';
-    saveOnClose: boolean;
-    confirmDeletion: boolean;
-    autoRestore: boolean;
-  };
+  general: GeneralSettings & { theme: 'light' | 'dark' | 'system' };
   shortcuts: {
     enabled: boolean;
     openPopup: string;
@@ -19,9 +15,7 @@ export interface SettingsState {
 const initialState: SettingsState = {
   general: {
     theme: 'system',
-    saveOnClose: true,
-    confirmDeletion: true,
-    autoRestore: false,
+    ...DEFAULT_GENERAL_SETTINGS,
   },
   shortcuts: {
     enabled: true,

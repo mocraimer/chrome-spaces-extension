@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Chrome Spaces",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "short_name": "Spaces",
   "description": "Manage Chrome windows as named workspaces for better tab organization and productivity",
   "author": "Mordechai Craimer",
@@ -57,6 +57,9 @@
         "mac": "Command+Shift+Left"
       },
       "description": "Switch to previous space"
+    },
+    "arrange-windows": {
+      "description": "Arrange windows in a grid"
     }
   }
 }

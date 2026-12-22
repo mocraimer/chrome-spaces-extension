@@ -1,6 +1,6 @@
 # Privacy Policy — Chrome Spaces
 
-**Last updated:** February 14, 2026
+**Last updated:** December 22, 2026
 
 ## Overview
 
@@ -35,7 +35,7 @@ Chrome Spaces requests the following browser permissions, used solely for core f
 | `tabs` | Read tab URLs and titles to display and manage spaces |
 | `windows` | Create, close, and switch between browser windows |
 | `storage` | Save and retrieve space data locally |
-| `commands` | Register keyboard shortcuts for space navigation |
+| `commands` | Register keyboard shortcuts for space navigation and arranging windows |
 | `downloads` | Export spaces data as a JSON file to your computer |
 | `system.display` | Arrange windows in a grid layout across your screen |
 
