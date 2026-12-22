@@ -51,40 +51,6 @@ describe.skip('ImportManager', () => {
     importManager = new ImportManager(mockStateManager, mockValidationEngine);
   });
 
-  describe('readImportFile', () => {
-    it('should read and parse JSON file correctly', async () => {
-      // Arrange
-      const fileContent = JSON.stringify(mockExportData);
-      const file = new File([fileContent], 'test.json', { type: 'application/json' });
-
-      // Act
-      const result = await importManager.readImportFile(file);
-
-      // Assert
-      expect(result).toEqual(mockExportData);
-    });
-
-    it('should reject invalid JSON file', async () => {
-      // Arrange
-      const file = new File(['invalid json'], 'test.json', { type: 'application/json' });
-
-      // Act & Assert
-      await expect(importManager.readImportFile(file))
-        .rejects
-        .toThrow('Failed to read import file: Invalid JSON format');
-    });
-
-    it('should handle empty file', async () => {
-      // Arrange
-      const file = new File([''], 'empty.json', { type: 'application/json' });
-
-      // Act & Assert
-      await expect(importManager.readImportFile(file))
-        .rejects
-        .toThrow('Failed to read import file: Invalid JSON format');
-    });
-  });
-
   describe('importSpaces', () => {
     beforeEach(() => {
       mockValidationEngine.validateExportData.mockReturnValue({

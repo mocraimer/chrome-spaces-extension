@@ -46,6 +46,8 @@ export const useUnifiedPopupNavigation = ({
         break;
 
       case 'Enter':
+        // On a button, Enter presses that button.
+        if ((e.target as HTMLElement).closest('button')) return;
         e.preventDefault();
         if (selectedIndex < filteredSpaces.length) {
           const space = filteredSpaces[selectedIndex];

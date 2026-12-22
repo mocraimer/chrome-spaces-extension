@@ -8,7 +8,7 @@ describe('Options Store', () => {
       const state = store.getState();
       expect(state.settings.general).toEqual({
         theme: 'system',
-        saveOnClose: true,
+        saveOnClose: false,
         confirmDeletion: true,
         autoRestore: false,
       });

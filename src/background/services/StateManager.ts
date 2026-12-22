@@ -1,5 +1,6 @@
 import { StateManager as IStateManager, QueuedStateUpdate, StorageManager as IStorageManager } from '@/shared/types/Services';
-import { MessageTypes } from '@/shared/constants';
+import { DEFAULT_SETTINGS, MessageTypes, OPEN_AT_SHUTDOWN_KEY } from '@/shared/constants';
+import { loadGeneralSettings } from '@/shared/settings';
 import { WindowManager } from './WindowManager';
 import { TabManager } from './TabManager';
 import { StateUpdateQueue, StateUpdatePriority } from './StateUpdateQueue';
@@ -10,6 +11,9 @@ import { PerformanceTrackingService, MetricCategories } from './performance/Perf
 import { generateUUID } from '@/shared/utils/uuid';
 import { isRestorableUrl, preserveSpaceIdentity } from '@/shared/utils/spaceHelpers';
 import { RestoreRegistry, RestoreSnapshot } from './types/RestoreRegistry';
+
+// Window closes with less than this between them belong to one burst, such as Chrome quitting.
+const CLOSE_BURST_GAP_MS = 1500;
 
 export interface StateCache<T = unknown> {
   timestamp: number;
@@ -49,6 +53,9 @@ export class StateManager implements IStateManager {
   // Browser IDs survive worker suspension, but not a browser restart. Keep them
   // in storage.session, never in the user's saved tab records.
   private sessionTabIds: Record<number, Array<number | null>> = {};
+  // Named spaces closed in the current burst, and the timer that ends it.
+  private closeBurst: string[] = [];
+  private closeBurstTimer: ReturnType<typeof setTimeout> | undefined;
 
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
@@ -481,15 +488,21 @@ export class StateManager implements IStateManager {
     const session = await chrome.storage.session?.get('spaceTabIds');
     this.sessionTabIds = session?.spaceTabIds ?? {};
     let reset = false;
+    const staleNamedIds: string[] = [];
     for (const [id, space] of Object.entries(this.spaces)) {
       // A browser restart clears storage.session. Never trust a recycled ID
       // from IndexedDB alone, even if the window has the same bounds.
       if (space.windowId !== undefined && this.sessionTabIds[space.windowId]) continue;
       this.spaces[id] = { ...space, isActive: false, windowId: undefined, lastSync: Date.now() };
       reset = true;
+      // Still recorded as open: no removal event arrived before Chrome or the worker stopped.
+      if (space.named) staleNamedIds.push(id);
     }
     this.rebuildWindowMapping();
     if (reset) await this.storageManager.saveSpaces(this.spaces);
+    if (staleNamedIds.length) {
+      await this.recordOpenAtShutdown([...(await this.readOpenAtShutdown()), ...staleNamedIds]);
+    }
 
     this.initialized = true;
     console.log('[StateManager] ========== INITIALIZATION COMPLETE ==========');
@@ -880,14 +893,38 @@ export class StateManager implements IStateManager {
       return false;
     }
 
-    // Simple validation: check if at least 50% of URLs match
-    // This handles cases where some tabs might have changed
-    // Use Set for O(1) lookups instead of O(n) array includes
-    const spaceUrlSet = new Set(spaceUrls);
-    const matchingUrls = currentUrls.filter(url => spaceUrlSet.has(url));
-    const matchPercentage = matchingUrls.length / Math.max(currentUrls.length, spaceUrls.length);
+    return this.urlsMatch(currentUrls, spaceUrls);
+  }
 
-    return matchPercentage >= StateManager.CONFIG.URL_MATCH_THRESHOLD;
+  /** At least half of the URLs are the same, which allows for some changed tabs. */
+  private urlsMatch(a: string[], b: string[]): boolean {
+    if (a.length === 0 || b.length === 0) return false;
+    const known = new Set(b);
+    const matching = a.filter(url => known.has(url)).length;
+    return matching / Math.max(a.length, b.length) >= StateManager.CONFIG.URL_MATCH_THRESHOLD;
+  }
+
+  /**
+   * Chrome can report a window it restored before the startup sync runs, and that
+   * window then gets a new unnamed space. Give it back to the named space it holds,
+   * so the space keeps its name and auto-restore does not open it a second time.
+   */
+  async reclaimRestoredWindows(ids: string[]): Promise<void> {
+    await this.acquireLock();
+    try {
+      for (const id of ids) {
+        const closed = this.closedSpaces[id];
+        const standIn =
+          closed &&
+          Object.values(this.spaces).find(s => !s.named && this.urlsMatch(s.urls, closed.urls));
+        if (standIn?.windowId === undefined) continue;
+        delete this.spaces[standIn.id];
+        this.windowToSpaceMap.delete(standIn.windowId);
+      }
+    } finally {
+      this.releaseLock();
+    }
+    await this.synchronizeWindowsAndSpaces();
   }
 
   private async saveSessionTabs(): Promise<void> {
@@ -1102,13 +1139,18 @@ export class StateManager implements IStateManager {
     // =========================================================================
 
     // Collect orphaned spaces for processing without mutating in-memory state yet.
-    const orphanedNamedSpaces: Array<{ permId: string; space: Space }> = [];
+    const orphanedKeptSpaces: Array<{ permId: string; space: Space }> = [];
     const orphanedUnnamedSpaces: Array<{ permId: string }> = [];
 
+    const { saveOnClose } = await loadGeneralSettings();
+    const openWindowIds = new Set(windows.map(window => window.id));
     for (const [permId, space] of Object.entries(this.spaces)) {
       if (!activePermIds.has(permId)) {
-        if (space.named) {
-          orphanedNamedSpaces.push({ permId, space });
+        // A sync can see a closed window before its removal event is handled.
+        const justClosed = space.windowId !== undefined && !openWindowIds.has(space.windowId);
+        if (justClosed) await this.trackWindowClose(space);
+        if (space.named || (justClosed && saveOnClose && space.urls.some(isRestorableUrl))) {
+          orphanedKeptSpaces.push({ permId, space });
         } else {
           orphanedUnnamedSpaces.push({ permId });
         }
@@ -1117,8 +1159,8 @@ export class StateManager implements IStateManager {
 
     const closedSpacesUpdates: Array<{ permId: string; closedSpace: Space; urls: string[] }> = [];
 
-    for (const { permId, space } of orphanedNamedSpaces) {
-      console.log(`[StateManager] 📦 Preparing orphaned named space "${space.name}" for closure`);
+    for (const { permId, space } of orphanedKeptSpaces) {
+      console.log(`[StateManager] 📦 Preparing orphaned space "${space.name}" for closure`);
 
       // Legacy active tab rows can predate later edits. Use the live snapshot.
       const urls = space.urls.filter(isRestorableUrl);
@@ -1140,12 +1182,15 @@ export class StateManager implements IStateManager {
     }
 
     const nextSpaces = { ...this.spaces };
-    const nextClosedSpaces = { ...this.closedSpaces };
+    const allClosedSpaces = { ...this.closedSpaces };
 
     for (const { permId, closedSpace } of closedSpacesUpdates) {
-      nextClosedSpaces[permId] = closedSpace;
+      allClosedSpaces[permId] = closedSpace;
       delete nextSpaces[permId];
     }
+    const { kept: nextClosedSpaces, dropped } = closedSpacesUpdates.some(u => !u.closedSpace.named)
+      ? this.capUnnamedClosed(allClosedSpaces)
+      : { kept: allClosedSpaces, dropped: [] };
 
     for (const { permId } of orphanedUnnamedSpaces) {
       delete nextSpaces[permId];
@@ -1178,6 +1223,8 @@ export class StateManager implements IStateManager {
         console.log(`[StateManager] 🗑️ Discarding orphaned unnamed space (${permId})`);
         await this.storageManager.deleteTabsForSpace(permId, 'active');
       }
+
+      for (const id of dropped) await this.storageManager.deleteTabsForSpace(id, 'closed');
     } catch (error) {
       console.warn('[StateManager] Failed to delete stale active tabs after orphaned space transition:', error);
     }
@@ -1419,6 +1466,75 @@ export class StateManager implements IStateManager {
     );
   }
 
+  /**
+   * Named spaces open when Chrome last closed, for the startup restore pass.
+   * Reading the record clears it, so later startup or update events reopen nothing the user closed since.
+   */
+  async takeOpenAtShutdown(): Promise<string[]> {
+    const ids = await this.readOpenAtShutdown();
+    await this.recordOpenAtShutdown([]);
+    return ids;
+  }
+
+  private async readOpenAtShutdown(): Promise<string[]> {
+    try {
+      const ids: unknown = (await chrome.storage.local.get(OPEN_AT_SHUTDOWN_KEY))[OPEN_AT_SHUTDOWN_KEY];
+      return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+    } catch (error) {
+      console.warn('[StateManager] Could not read the spaces open at shutdown:', error);
+      return [];
+    }
+  }
+
+  private async recordOpenAtShutdown(ids: string[]): Promise<void> {
+    try {
+      if (ids.length) await chrome.storage.local.set({ [OPEN_AT_SHUTDOWN_KEY]: [...new Set(ids)] });
+      else await chrome.storage.local.remove(OPEN_AT_SHUTDOWN_KEY);
+    } catch (error) {
+      // Only auto-restore depends on this record; closing or loading spaces must go on.
+      console.warn('[StateManager] Could not record the spaces open at shutdown:', error);
+    }
+  }
+
+  /**
+   * Any close may be the start of Chrome quitting, and the worker can be stopped
+   * before the last one. So record each burst of closes as "open at shutdown"
+   * right away, and drop the record once the burst ends with windows still open.
+   */
+  private async trackWindowClose(space: Space): Promise<void> {
+    clearTimeout(this.closeBurstTimer);
+    if (space.named) this.closeBurst.push(space.id);
+    const burst = [...this.closeBurst];
+    this.closeBurstTimer = setTimeout(() => void this.endCloseBurst(), CLOSE_BURST_GAP_MS);
+    await this.recordOpenAtShutdown(burst);
+  }
+
+  private async endCloseBurst(): Promise<void> {
+    this.closeBurst = [];
+    try {
+      const windows = await this.windowManager.getAllWindows();
+      // A close that arrived meanwhile started a new burst with its own record.
+      if (windows.length > 0 && this.closeBurst.length === 0) await this.recordOpenAtShutdown([]);
+    } catch (error) {
+      console.warn('[StateManager] Could not check for open windows after a close:', error);
+    }
+  }
+
+  /**
+   * Keeps at most maxClosedSpaces unnamed entries, dropping the oldest. Named ones are never
+   * dropped. Call only when an unnamed window was closed, so nothing else ever drops an entry.
+   */
+  private capUnnamedClosed(closed: Record<string, Space>): { kept: Record<string, Space>; dropped: string[] } {
+    const dropped = Object.values(closed)
+      .filter(space => !space.named)
+      .sort((a, b) => b.lastModified - a.lastModified)
+      .slice(DEFAULT_SETTINGS.maxClosedSpaces)
+      .map(space => space.id);
+    const kept = { ...closed };
+    for (const id of dropped) delete kept[id];
+    return { kept, dropped };
+  }
+
   private async closeWindowSpace(windowId: number): Promise<void> {
     console.log(`[StateManager] closeSpace called for windowId: ${windowId}`);
     
@@ -1436,9 +1552,16 @@ export class StateManager implements IStateManager {
       return;
     }
 
+    // Before moving the space, so a worker stopped in between still leaves the record.
+    await this.trackWindowClose(space);
+
     const remaining = { ...this.spaces };
     delete remaining[permId];
-    if (!space.named) {
+    // An unnamed window with only new tabs or browser pages has nothing to bring back.
+    const keepClosed =
+      space.named ||
+      (space.urls.some(isRestorableUrl) && (await loadGeneralSettings()).saveOnClose);
+    if (!keepClosed) {
       await this.storageManager.saveSpaces(remaining);
       this.spaces = remaining;
       this.windowToSpaceMap.delete(windowId);
@@ -1466,7 +1589,10 @@ export class StateManager implements IStateManager {
       windowId: undefined,
       isActive: false,
     });
-    const closed = { ...this.closedSpaces, [permId]: closedSpace };
+    const allClosed = { ...this.closedSpaces, [permId]: closedSpace };
+    const { kept: closed, dropped } = space.named
+      ? { kept: allClosed, dropped: [] }
+      : this.capUnnamedClosed(allClosed);
     await this.saveClosedTabs(permId, urls);
     await this.storageManager.saveState(remaining, closed);
     this.spaces = remaining;
@@ -1474,6 +1600,7 @@ export class StateManager implements IStateManager {
     this.windowToSpaceMap.delete(windowId);
     await this.saveSessionTabs();
     await this.storageManager.deleteTabsForSpace(permId, 'active');
+    for (const id of dropped) await this.storageManager.deleteTabsForSpace(id, 'closed');
 
     // Queue the state update for broadcasting
     await this.updateQueue.enqueue({

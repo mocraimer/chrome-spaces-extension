@@ -1,262 +1,120 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { ImportExport } from '../../../options/components/import-export/ImportExport';
-import { SpaceImportExportService } from '../../../background/services/SpaceImportExportService';
-import { ImportResult } from '../../../shared/types/ImportExport';
-import '@testing-library/jest-dom';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import ImportExport from '../../../options/components/import-export/ImportExport';
 
-// Mock the styled components to avoid styled-components issues in tests
-jest.mock('../../../options/components/import-export/ImportExport.styles', () => ({
-  Container: 'div',
-  ButtonGroup: 'div',
-  Button: 'button',
-  FeedbackMessage: 'div',
-  LoadingIndicator: 'span',
-  FeedbackType: {
-    success: 'success',
-    error: 'error'
-  }
-}));
+const exported = {
+  version: '1.0.0',
+  timestamp: 1,
+  metadata: { exportedBy: 'Chrome Spaces Extension' },
+  spaces: { active: {}, closed: { trip: { id: 'trip', name: 'Trip' } } },
+};
 
-// SKIPPED: Runtime failures - needs investigation
-describe.skip('ImportExport', () => {
-  let mockImportExportService: jest.Mocked<SpaceImportExportService>;
-
-  const successfulImportResult: ImportResult = {
-    success: true,
-    imported: { active: 2, closed: 1 },
-    errors: []
-  };
+describe('ImportExport', () => {
+  const sendMessage = jest.fn();
+  const download = jest.fn();
 
   beforeEach(() => {
-    mockImportExportService = {
-      importFromFile: jest.fn(),
-      exportToFile: jest.fn(),
-      validateImportFile: jest.fn(),
-      getExportData: jest.fn(),
-    } as unknown as jest.Mocked<SpaceImportExportService>;
+    sendMessage.mockReset();
+    download.mockReset().mockResolvedValue(1);
+    Object.assign(global.chrome, { runtime: { sendMessage }, downloads: { download } });
+    URL.createObjectURL = jest.fn(() => 'blob:export');
+    URL.revokeObjectURL = jest.fn();
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
-  const renderComponent = () => {
-    return render(<ImportExport importExportService={mockImportExportService} />);
-  };
-
-  describe('rendering', () => {
-    it('should render import and export buttons', () => {
-      renderComponent();
-
-      expect(screen.getByText('Import Spaces')).toBeInTheDocument();
-      expect(screen.getByText('Export Spaces')).toBeInTheDocument();
-    });
-
-    it('should have hidden file input with correct attributes', () => {
-      renderComponent();
-
-      const fileInput = screen.getByLabelText('Import spaces from file');
-      expect(fileInput).toHaveAttribute('type', 'file');
-      expect(fileInput).toHaveAttribute('accept', '.json');
-      expect(fileInput).toHaveStyle({ display: 'none' });
-    });
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  describe('import functionality', () => {
-    it('should handle successful file import', async () => {
-      // Arrange
-      mockImportExportService.validateImportFile.mockResolvedValue({
-        success: true,
-        imported: { active: 0, closed: 0 },
-        errors: []
-      });
-      mockImportExportService.importFromFile.mockResolvedValue(successfulImportResult);
-
-      renderComponent();
-
-      // Act
-      const file = new File(['{}'], 'test.json', { type: 'application/json' });
-      const fileInput = screen.getByLabelText('Import spaces from file');
-
-      fireEvent.change(fileInput, { target: { files: [file] } });
-
-      // Assert
-      await waitFor(() => {
-        expect(screen.getByText('Successfully imported 2 active and 1 closed spaces')).toBeInTheDocument();
-      });
-      expect(mockImportExportService.validateImportFile).toHaveBeenCalledWith(file);
-      expect(mockImportExportService.importFromFile).toHaveBeenCalledWith(file);
+  /** jsdom has no File.text(). */
+  const file = (text: string) =>
+    Object.assign(new File([text], 'spaces.json', { type: 'application/json' }), {
+      text: async () => text,
     });
+  const choose = (text: string) =>
+    userEvent.upload(screen.getByLabelText('Import spaces from file'), file(text));
 
-    it('should handle validation failure', async () => {
-      // Arrange
-      const validationError = {
-        success: false,
-        imported: { active: 0, closed: 0 },
-        errors: [{ code: 'INVALID_FORMAT', message: 'Invalid file format' }]
-      };
-      mockImportExportService.validateImportFile.mockResolvedValue(validationError);
+  it('says the export succeeded only once the download has started', async () => {
+    let started!: (id: number) => void;
+    download.mockReturnValue(new Promise<number>(resolve => (started = resolve)));
+    sendMessage.mockResolvedValue({ success: true, data: exported });
+    render(<ImportExport />);
+    await userEvent.click(screen.getByRole('button', { name: 'Export Spaces' }));
 
-      renderComponent();
-
-      // Act
-      const file = new File(['invalid'], 'test.json', { type: 'application/json' });
-      const fileInput = screen.getByLabelText('Import spaces from file');
-
-      fireEvent.change(fileInput, { target: { files: [file] } });
-
-      // Assert
-      await waitFor(() => {
-        expect(screen.getByText('Invalid file format')).toBeInTheDocument();
-      });
-      expect(mockImportExportService.importFromFile).not.toHaveBeenCalled();
-    });
-
-    it('should handle import failure', async () => {
-      // Arrange
-      mockImportExportService.validateImportFile.mockResolvedValue({
-        success: true,
-        imported: { active: 0, closed: 0 },
-        errors: []
-      });
-      mockImportExportService.importFromFile.mockRejectedValue(new Error('Import failed'));
-
-      renderComponent();
-
-      // Act
-      const file = new File(['{}'], 'test.json', { type: 'application/json' });
-      const fileInput = screen.getByLabelText('Import spaces from file');
-
-      fireEvent.change(fileInput, { target: { files: [file] } });
-
-      // Assert
-      await waitFor(() => {
-        expect(screen.getByText('Import failed')).toBeInTheDocument();
-      });
-    });
-
-    it('should show loading state during import', async () => {
-      // Arrange
-      mockImportExportService.validateImportFile.mockImplementation(
-        () => new Promise(resolve => setTimeout(resolve, 100))
-      );
-      mockImportExportService.importFromFile.mockResolvedValue(successfulImportResult);
-
-      renderComponent();
-
-      // Act
-      const file = new File(['{}'], 'test.json', { type: 'application/json' });
-      const fileInput = screen.getByLabelText('Import spaces from file');
-
-      fireEvent.change(fileInput, { target: { files: [file] } });
-
-      // Assert
-      const buttons = screen.getAllByRole('button') as HTMLButtonElement[];
-      expect(buttons.every(button => button.disabled)).toBe(true);
-
-      await waitFor(() => {
-        expect(buttons.every(button => !button.disabled)).toBe(true);
-      });
-    });
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    expect(screen.queryByRole('status')).toBeNull();
+    started(1);
+    expect((await screen.findByRole('status')).textContent).toBe('Spaces exported successfully');
   });
 
-  describe('export functionality', () => {
-    it('should handle successful export', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockResolvedValue();
-      renderComponent();
-
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      await waitFor(() => {
-        expect(screen.getByText('Spaces exported successfully')).toBeInTheDocument();
-      });
-      expect(mockImportExportService.exportToFile).toHaveBeenCalled();
-    });
-
-    it('should handle export failure', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockRejectedValue(new Error('Export failed'));
-      renderComponent();
-
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      await waitFor(() => {
-        expect(screen.getByText('Export failed')).toBeInTheDocument();
-      });
-    });
-
-    it('should show loading state during export', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockImplementation(
-        () => new Promise(resolve => setTimeout(resolve, 100))
-      );
-      renderComponent();
-
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      const buttons = screen.getAllByRole('button') as HTMLButtonElement[];
-      expect(buttons.every(button => button.disabled)).toBe(true);
-
-      await waitFor(() => {
-        expect(buttons.every(button => !button.disabled)).toBe(true);
-      });
-    });
+  it.each([
+    [
+      'the background fails',
+      () => sendMessage.mockResolvedValue({ success: false, error: 'No database' }),
+      'No database',
+    ],
+    [
+      'the download is refused',
+      () => {
+        sendMessage.mockResolvedValue({ success: true, data: exported });
+        download.mockRejectedValue(new Error('Downloads are blocked'));
+      },
+      'Downloads are blocked',
+    ],
+  ])('shows an error when %s', async (_label, arrange, reason) => {
+    arrange();
+    render(<ImportExport />);
+    await userEvent.click(screen.getByRole('button', { name: 'Export Spaces' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(`Export failed: ${reason}`);
   });
 
-  describe('accessibility', () => {
-    it('should announce success messages', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockResolvedValue();
-      renderComponent();
-
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      await waitFor(() => {
-        const feedback = screen.getByText('Spaces exported successfully');
-        expect(feedback).toHaveAttribute('role', 'status');
-        expect(feedback).toHaveAttribute('aria-live', 'polite');
-      });
+  it('sends the parsed file to the background and reports how many spaces came in', async () => {
+    sendMessage.mockResolvedValue({
+      success: true,
+      imported: { active: 0, closed: 1 },
+      errors: [],
     });
+    render(<ImportExport />);
+    await choose(JSON.stringify(exported));
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Imported 1 space into Recently Closed'
+    );
+    expect(sendMessage).toHaveBeenCalledWith({ action: 'importSpaces', data: exported });
+  });
 
-    it('should announce error messages', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockRejectedValue(new Error('Export failed'));
-      renderComponent();
-
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      await waitFor(() => {
-        const feedback = screen.getByText('Export failed');
-        expect(feedback).toHaveAttribute('role', 'alert');
-        expect(feedback).toHaveAttribute('aria-live', 'polite');
-      });
+  it('explains when a valid file holds nothing new', async () => {
+    sendMessage.mockResolvedValue({
+      success: true,
+      imported: { active: 0, closed: 0 },
+      errors: [],
     });
+    render(<ImportExport />);
+    await choose(JSON.stringify(exported));
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Nothing to import: you already have every space in this file'
+    );
+  });
 
-    it('should indicate busy state during operations', async () => {
-      // Arrange
-      mockImportExportService.exportToFile.mockImplementation(
-        () => new Promise(resolve => setTimeout(resolve, 100))
-      );
-      renderComponent();
+  it('rejects a file that is not JSON without contacting the background', async () => {
+    render(<ImportExport />);
+    await choose('not json');
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Choose a file made with Export Spaces/
+    );
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
 
-      // Act
-      fireEvent.click(screen.getByText('Export Spaces'));
-
-      // Assert
-      const buttons = screen.getAllByRole('button');
-      expect(buttons.every(button => button.getAttribute('aria-busy') === 'true')).toBe(true);
-
-      await waitFor(() => {
-        expect(buttons.every(button => !button.hasAttribute('aria-busy'))).toBe(true);
-      });
+  it('shows why the background rejected a file', async () => {
+    sendMessage.mockResolvedValue({
+      success: false,
+      imported: { active: 0, closed: 0 },
+      errors: [{ code: 'INVALID_STRUCTURE', message: 'Invalid export data structure' }],
     });
+    render(<ImportExport />);
+    await choose('{}');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Import failed: Invalid export data structure'
+    );
   });
 });

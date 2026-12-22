@@ -1,4 +1,4 @@
-import { WindowManager as IWindowManager } from '@/shared/types/Services';
+import { ArrangeResult, WindowManager as IWindowManager } from '@/shared/types/Services';
 import { executeChromeApi } from '@/shared/utils';
 import { isRestorableUrl } from '@/shared/utils/spaceHelpers';
 import { PerformanceTrackingService, MetricCategories } from './performance/PerformanceTrackingService';
@@ -111,37 +111,47 @@ export class WindowManager implements IWindowManager {
   }
 
   /**
-   * Arrange windows in a grid layout
+   * Tile the normal browser windows in a grid on the primary display's work area.
+   * Minimized and fullscreen windows are left alone. When the cells would be
+   * smaller than Chrome allows, tiles as many windows as fit and leaves the rest.
    */
   @PerformanceTrackingService.track(MetricCategories.WINDOW, 1000)
-  async arrangeWindows(): Promise<void> {
-    const windows = await this.getAllWindows();
+  async arrangeWindows(): Promise<ArrangeResult> {
+    const windows = (await this.getAllWindows()).filter(
+      w => w.id !== undefined && w.state !== 'minimized' && w.state !== 'fullscreen'
+    );
+    if (windows.length === 0) return { arranged: 0, notArranged: 0 };
+
     const displays = await chrome.system.display.getInfo();
-    const { workArea } = displays[0];
+    const { workArea } = displays.find(d => d.isPrimary) ?? displays[0];
 
-    const rows = Math.floor(Math.sqrt(windows.length));
-    const cols = Math.ceil(windows.length / rows);
-
-    const width = Math.floor(workArea.width / cols);
-    const height = Math.floor(workArea.height / rows);
+    let count = windows.length;
+    let grid = gridFor(count, workArea);
+    while (count > 1 && (grid.width < MIN_WINDOW_WIDTH || grid.height < MIN_WINDOW_HEIGHT)) {
+      grid = gridFor(--count, workArea);
+    }
 
     await Promise.all(
-      windows.map((window, i) => {
-        const row = Math.floor(i / cols);
-        const col = i % cols;
-
-        const windowId = window.id;
-        if (!windowId) {
-          throw new Error(`Window ${i} has no ID`);
-        }
-        return chrome.windows.update(windowId, {
-          left: workArea.left + (col * width),
-          top: workArea.top + (row * height),
-          width,
-          height,
+      windows.slice(0, count).map((window, i) =>
+        chrome.windows.update(window.id!, {
+          left: workArea.left + (i % grid.cols) * grid.width,
+          top: workArea.top + Math.floor(i / grid.cols) * grid.height,
+          width: grid.width,
+          height: grid.height,
           state: 'normal'
-        });
-      })
+        })
+      )
     );
+    return { arranged: count, notArranged: windows.length - count };
   }
+}
+
+// Chrome refuses narrower windows (measured: 500px wide); 300px keeps a usable page.
+const MIN_WINDOW_WIDTH = 500;
+const MIN_WINDOW_HEIGHT = 300;
+
+function gridFor(count: number, area: chrome.system.display.Bounds) {
+  const rows = Math.floor(Math.sqrt(count));
+  const cols = Math.ceil(count / rows);
+  return { cols, width: Math.floor(area.width / cols), height: Math.floor(area.height / rows) };
 }

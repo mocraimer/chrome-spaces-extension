@@ -81,6 +81,8 @@ export const { updateGeneralSettings, updateSpacesSettings } = settingsSlice.act
 
 ## Storage Integration
 
+> The code in this section is a design sketch. The shipped settings live in `chrome.storage.local`; see [Options Page Configuration](options-configuration.md).
+
 ### Chrome Storage Sync
 
 ```typescript

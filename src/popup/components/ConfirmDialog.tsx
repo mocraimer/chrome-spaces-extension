@@ -22,6 +22,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   isDangerous = false
 }) => {
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
   // Auto-focus the confirm button when dialog opens
   useEffect(() => {
@@ -30,7 +31,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
     }
   }, [isOpen]);
 
-  // Handle keyboard shortcuts
+  // Escape cancels and Tab stays inside. Enter presses whichever button has focus.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
@@ -38,9 +39,10 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       if (e.key === 'Escape') {
         e.preventDefault();
         onCancel();
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Tab') {
         e.preventDefault();
-        onConfirm();
+        const next = document.activeElement === confirmButtonRef.current ? cancelButtonRef : confirmButtonRef;
+        next.current?.focus();
       }
     };
 
@@ -48,7 +50,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
     }
-  }, [isOpen, onConfirm, onCancel]);
+  }, [isOpen, onCancel]);
 
   // Prevent background scroll when dialog is open
   useEffect(() => {
@@ -95,6 +97,7 @@ const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             {confirmText}
           </button>
           <button
+            ref={cancelButtonRef}
             onClick={onCancel}
             className="confirm-cancel"
             data-testid="cancel-button"

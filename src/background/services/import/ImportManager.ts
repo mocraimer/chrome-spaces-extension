@@ -1,3 +1,4 @@
+import { MessageTypes } from '../../../shared/constants';
 import { Space, SpaceState } from '../../../shared/types/Space';
 import { SpaceExportData, ImportOptions, ImportResult, ValidationResult } from '../../../shared/types/ImportExport';
 import { ValidationEngine } from '../validation/ValidationEngine';
@@ -55,6 +56,7 @@ export class ImportManager {
         const closedSpaces = this.processSpaces(
           allSpaces,
           currentState.closedSpaces,
+          currentState.spaces,
           options.replaceExisting
         );
         
@@ -73,7 +75,7 @@ export class ImportManager {
         
         // Broadcast state update to all extension pages
         chrome.runtime.sendMessage({
-          type: 'SPACES_UPDATED',
+          type: MessageTypes.SPACES_UPDATED,
           spaces: this.stateManager.getState()
         }).catch(() => {
           // Ignore errors if no listeners
@@ -100,13 +102,17 @@ export class ImportManager {
   private processSpaces(
     importSpaces: Record<string, Space>,
     existingSpaces: Record<string, Space>,
+    openSpaces: Record<string, Space>,
     replaceExisting?: boolean
   ): Record<string, Space> {
     const processedSpaces: Record<string, Space> = {};
 
-    Object.entries(importSpaces).forEach(([id, space]) => {
+    Object.values(importSpaces).forEach(space => {
+      const { id } = space;
       const exists = id in existingSpaces;
-      
+
+      // A space that is open now keeps its live record; never add a closed copy of it.
+      if (id in openSpaces) return;
       if (!exists || replaceExisting) {
         processedSpaces[id] = this.processSpace(space);
       }
@@ -129,9 +135,8 @@ export class ImportManager {
       createdAt: space.createdAt || Date.now(),
       lastUsed: space.lastUsed || space.lastModified,
       isActive: false, // Imported spaces are initially inactive
-      // Optional fields
-      windowId: space.windowId,
-      sourceWindowId: space.sourceWindowId,
+      // The file's window IDs belong to another browser session; keeping them
+      // could match this space to an unrelated open window.
       lastSync: space.lastSync
     };
   }
@@ -142,14 +147,5 @@ export class ImportManager {
       imported: { active: 0, closed: 0 },
       errors: validationResult.errors
     };
-  }
-
-  public async readImportFile(file: File): Promise<unknown> {
-    try {
-      const text = await file.text();
-      return JSON.parse(text);
-    } catch (error) {
-      throw new Error('Failed to read import file: Invalid JSON format');
-    }
   }
 }

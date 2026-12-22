@@ -34,35 +34,6 @@ export class ExportManager {
     return exportData;
   }
 
-  public async generateExportBlob(data: SpaceExportData): Promise<Blob> {
-    const jsonString = JSON.stringify(data, null, 2);
-    return new Blob([jsonString], { type: 'application/json' });
-  }
-
-  public async downloadExport(blob: Blob, filename: string = 'spaces-export.json'): Promise<void> {
-    const url = URL.createObjectURL(blob);
-    
-    try {
-      const downloadOptions = {
-        url,
-        filename,
-        saveAs: false
-      };
-
-      await new Promise<void>((resolve, reject) => {
-        chrome.downloads.download(downloadOptions, () => {
-          if (chrome.runtime.lastError) {
-            reject(new Error(chrome.runtime.lastError.message));
-          } else {
-            resolve();
-          }
-        });
-      });
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
   private filterValidSpaces(spaces: Record<string, Space>): Record<string, Space> {
     return Object.entries(spaces).reduce((acc, [id, space]) => {
       if (this.isValidSpace(space)) {

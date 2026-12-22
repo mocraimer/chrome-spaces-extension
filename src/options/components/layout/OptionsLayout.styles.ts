@@ -42,7 +42,7 @@ export const Section = styled.section`
   h2 {
     margin: 0 0 var(--spacing-lg);
     font-size: var(--font-size-lg);
-    font-weight: var(--font-weight-semibold);
+    font-weight: var(--font-weight-bold);
     color: var(--text-primary);
   }
 `;

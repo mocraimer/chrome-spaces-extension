@@ -8,44 +8,33 @@ The Spaces Import/Export functionality allows users to backup, transfer, and res
 
 ### Exporting Spaces
 
-To export your spaces:
+1. Open the extension's Settings page.
+2. Click **Export Spaces**.
 
-1. Navigate to the Options page
-2. Click the "Export" button
-3. Choose export options:
-   - Include active spaces (default: true)
-   - Include closed spaces (default: false)
-   - Add description (optional)
-4. Click "Export Spaces" to download the export file
-
-The exported file will be named `spaces-export-YYYY-MM-DD.json` with the current date.
+The download holds every open and closed space the popup shows. It is named `spaces-export-YYYY-MM-DD.json` with the current date.
 
 ### Importing Spaces
 
-To import spaces:
+1. Open the extension's Settings page.
+2. Click **Import Spaces** and choose an exported file.
 
-1. Navigate to the Options page
-2. Click the "Import" button
-3. Select your export file
-4. Choose import options:
-   - Replace existing spaces (default: false)
-5. Click "Import Spaces"
-
-The import process will validate the file before importing and show results including:
-- Number of spaces imported
-- Any errors encountered
+Spaces you don't already have are added to **Recently Closed**; the ones you have are left as they are. A file that is not a valid export shows an error and changes nothing.
 
 ## Technical Documentation
 
 ### Architecture
 
-The import/export system consists of several components:
+The background owns the spaces. The Settings page only sends it messages and handles the file:
 
-- `SpaceImportExportService`: Main service coordinating import/export operations
-- `ExportManager`: Handles space export and file generation
-- `ImportManager`: Manages import operations and validation
-- `ValidationEngine`: Validates import data structure and content
-- `StateManagerAdapter`: Interfaces with the state management system
+- `exportSpaces` returns `{ success: true, data }`, or `{ success: false, error }`. The page saves `data` with `chrome.downloads`.
+- `importSpaces` takes the parsed file as `data` and returns an `ImportResult`, or `{ success: false, error }`.
+
+In the background, `MessageHandler` passes both to `SpaceImportExportService`, which uses:
+
+- `ExportManager`: collects the spaces to export
+- `ImportManager`: adds missing spaces as closed ones
+- `ValidationEngine`: checks the file's structure and content
+- `StateManagerAdapter`: connects them to `StateManager`
 
 ### Export Format
 
@@ -60,7 +49,7 @@ Exports are JSON files with the following structure:
     closed: Record<string, Space>;    // Closed spaces
   };
   metadata: {
-    exportedBy: string;    // Extension version
+    exportedBy: string;    // Always 'Chrome Spaces Extension'
     description?: string;  // User-provided description
   };
 }
@@ -77,10 +66,6 @@ interface ExportOptions {
   description?: string;       // Export description
 }
 
-// Export to file
-exportToFile(options?: ExportOptions, filename?: string): Promise<void>
-
-// Get export data without saving
 getExportData(options?: ExportOptions): Promise<SpaceExportData>
 ```
 
@@ -101,48 +86,14 @@ interface ImportResult {
   errors: ValidationError[];
 }
 
-// Import from file
-importFromFile(file: File, options?: ImportOptions): Promise<ImportResult>
-
-// Validate file without importing
-validateImportFile(file: File): Promise<ImportResult>
+importSpaces(data: unknown, options?: ImportOptions): Promise<ImportResult>
 ```
 
-## Testing Requirements
+## Tests
 
-The import/export functionality includes:
-
-### Unit Tests
-
-- Service tests for `SpaceImportExportService`
-- Validation tests for `ValidationEngine`
-- Format validation tests
-- Error handling tests
-
-### Integration Tests
-
-- End-to-end import/export workflow
-- File handling tests
-- State management integration
-
-### Test Cases
-
-1. Export validation:
-   - Export with different combinations of active/closed spaces
-   - Export with custom filename
-   - Export with description
-
-2. Import validation:
-   - Valid import file
-   - Invalid format
-   - Duplicate spaces handling
-   - Large file handling
-
-3. Error handling:
-   - Network errors
-   - File system errors
-   - Invalid data errors
-   - Permission errors
+- `src/tests/unit/services/SpaceImportExportService.test.ts`: export, merge and rejection rules
+- `src/tests/unit/components/ImportExport.test.tsx`: the Settings page's messages and feedback
+- `e2e-tests/browser-spaces.spec.ts`: export, delete and import in a real browser
 
 ## Error Handling
 
@@ -157,8 +108,7 @@ interface ValidationError {
 ```
 
 Common error codes:
-- `IMPORT_FAILED`: General import failure
-- `VALIDATION_FAILED`: File validation failure
-- `INVALID_FORMAT`: Invalid file format
-- `VERSION_MISMATCH`: Incompatible version
-- `DUPLICATE_SPACE`: Duplicate space ID
+- `INVALID_STRUCTURE`: the file is not a Chrome Spaces export
+- `INVALID_VERSION`: the version is not in `x.y.z` form
+- `INVALID_URLS`, `INVALID_URL`: a space's tabs are missing or malformed
+- `IMPORT_FAILED`: saving the imported spaces failed

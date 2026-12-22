@@ -60,6 +60,8 @@ The options page uses Redux for state management:
 
 ### Chrome Storage Integration
 
+> The code in this section is a design sketch. The shipped settings live in `chrome.storage.local`; see [Options Page Configuration](options-configuration.md).
+
 ```typescript
 // Example storage integration
 const saveSettings = async (settings: Settings) => {

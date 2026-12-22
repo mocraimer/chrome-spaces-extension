@@ -1,169 +1,29 @@
 # Options Page Configuration
 
-## Available Settings
+The Settings page has three checkboxes. The popup and the background read them through `src/shared/settings.ts`, which owns the defaults.
 
-The options page provides various configuration settings for customizing the Chrome Spaces extension.
+| Setting | Key | Default | Effect |
+|---------|-----|---------|--------|
+| Auto-restore spaces when Chrome starts | `autoRestore` | off | On browser start, and after an extension or browser update, reopens the named spaces that were open when Chrome closed. Spaces you closed yourself, imported spaces and windows Chrome already restored are left alone. |
+| Save spaces on window close | `saveOnClose` | off | Named spaces are always kept in Recently Closed. Turned on, unnamed windows with web pages are kept too: each time one closes, only the 10 most recent unnamed entries stay. An import can go over 10 until then. |
+| Confirm before deleting spaces | `confirmDeletion` | on | Asks before a closed space is deleted. Turned off, the delete button deletes at once. |
 
-### General Settings
+## Storage
 
-| Setting | Description | Type | Default |
-|---------|-------------|------|---------|
-| Theme | UI theme preference | `'light' \| 'dark' \| 'system'` | `'system'` |
-| Animation Speed | Speed of UI animations | `'fast' \| 'normal' \| 'slow'` | `'normal'` |
-| Notifications | Enable/disable notifications | `boolean` | `true` |
-| Auto-save | Auto-save space changes | `boolean` | `true` |
+Settings live in `chrome.storage.local` under `SETTINGS_KEY` (`chrome_spaces_settings`):
 
-### Spaces Settings
-
-| Setting | Description | Type | Default |
-|---------|-------------|------|---------|
-| Default View | Default spaces list view | `'list' \| 'grid'` | `'list'` |
-| Sort Order | Default sort order | `'name' \| 'created' \| 'updated'` | `'name'` |
-| Group By | Group spaces by attribute | `'none' \| 'category' \| 'tag'` | `'none'` |
-| Preview Mode | Tab preview style | `'hover' \| 'click' \| 'off'` | `'hover'` |
-
-### Keyboard Settings
-
-| Shortcut | Action | Default |
-|----------|--------|---------|
-| `Ctrl+Space` | Open extension popup | Enabled |
-| `Ctrl+Shift+S` | Save current tabs as space | Enabled |
-| `Ctrl+Shift+F` | Search spaces | Enabled |
-| `Ctrl+Shift+N` | Create new space | Enabled |
-
-## Configuration Types
-
-### Type Definitions
-
-```typescript
-interface GeneralSettings {
-  theme: 'light' | 'dark' | 'system';
-  animationSpeed: 'fast' | 'normal' | 'slow';
-  notifications: boolean;
-  autoSave: boolean;
-}
-
-interface SpacesSettings {
-  defaultView: 'list' | 'grid';
-  sortOrder: 'name' | 'created' | 'updated';
-  groupBy: 'none' | 'category' | 'tag';
-  previewMode: 'hover' | 'click' | 'off';
-}
-
-interface KeyboardSettings {
-  shortcuts: {
-    [key: string]: {
-      enabled: boolean;
-      key: string;
-      modifiers: string[];
-    };
-  };
-}
+```json
+{ "general": { "autoRestore": false, "saveOnClose": false, "confirmDeletion": true } }
 ```
 
-## Storage Management
+A missing or invalid field falls back to its default. Spaces are stored separately, in IndexedDB, and only the background script reads or writes them.
 
-Settings are persisted in Chrome's sync storage:
+## How "open when Chrome closed" is decided
 
-```typescript
-// Save settings
-const saveSettings = async (settings: Settings) => {
-  await chrome.storage.sync.set({ settings });
-};
+Chrome does not tell extensions that it is quitting, so the background infers it:
 
-// Load settings
-const loadSettings = async (): Promise<Settings> => {
-  const { settings } = await chrome.storage.sync.get('settings');
-  return settings ?? defaultSettings;
-};
-```
+- Each window close starts or extends a burst, and the named spaces in the burst are recorded under `OPEN_AT_SHUTDOWN_KEY` in `chrome.storage.local`. If windows are still open 1.5 seconds after the last close, Chrome was not quitting and the record is dropped.
+- Named spaces still marked open at the next start, because Chrome stopped before reporting their windows closed, are added to the record.
+- The next start or update takes the record and clears it, whether or not auto-restore is on.
 
-## Configuration Guidelines
-
-### Adding New Settings
-
-1. Define the setting type
-2. Add default value
-3. Update storage schema
-4. Create UI components
-5. Add validation
-
-Example:
-
-```typescript
-// 1. Define type
-interface NewFeatureSettings {
-  enabled: boolean;
-  mode: 'basic' | 'advanced';
-  timeout: number;
-}
-
-// 2. Add defaults
-const defaultNewFeatureSettings: NewFeatureSettings = {
-  enabled: false,
-  mode: 'basic',
-  timeout: 3000
-};
-
-// 3. Update schema
-interface Settings {
-  general: GeneralSettings;
-  spaces: SpacesSettings;
-  keyboard: KeyboardSettings;
-  newFeature: NewFeatureSettings; // Add new section
-}
-
-// 4. Create component
-const NewFeatureSettings: React.FC = () => {
-  const settings = useSelector(selectNewFeatureSettings);
-  const dispatch = useDispatch();
-
-  return (
-    <ConfigSection title="New Feature">
-      <ConfigOption
-        type="checkbox"
-        label="Enable Feature"
-        value={settings.enabled}
-        onChange={(enabled) => dispatch(updateNewFeatureSettings({ enabled }))}
-      />
-      {settings.enabled && (
-        <>
-          <ConfigOption
-            type="select"
-            label="Mode"
-            value={settings.mode}
-            options={[
-              { label: 'Basic', value: 'basic' },
-              { label: 'Advanced', value: 'advanced' }
-            ]}
-            onChange={(mode) => dispatch(updateNewFeatureSettings({ mode }))}
-          />
-          <ConfigOption
-            type="number"
-            label="Timeout (ms)"
-            value={settings.timeout}
-            onChange={(timeout) => dispatch(updateNewFeatureSettings({ timeout }))}
-          />
-        </>
-      )}
-    </ConfigSection>
-  );
-};
-```
-
-### Best Practices
-
-1. **Validation**
-   - Validate settings before saving
-   - Provide default values
-   - Handle migration of old settings
-
-2. **UI/UX**
-   - Group related settings
-   - Use appropriate input types
-   - Provide clear labels and descriptions
-
-3. **Storage**
-   - Handle storage limits
-   - Implement error recovery
-   - Use sync storage for cross-device support
+On Windows and Linux, closing the last window by hand also quits Chrome, so that space counts as open.

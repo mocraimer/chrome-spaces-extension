@@ -25,6 +25,11 @@ export const popupStyles = `
     font-size: var(--font-size-md);
   }
 
+  .search-input::placeholder,
+  .move-tab-dropdown-search-input::placeholder {
+    color: var(--text-secondary);
+  }
+
   .search-input:focus {
     border-color: var(--primary-color);
     outline: none;
@@ -34,6 +39,11 @@ export const popupStyles = `
     flex: 1;
     overflow-y: auto;
     max-height: 400px;
+  }
+
+  /* Room for the open move-tab menu when the list is short. */
+  .spaces-list:has(.move-tab-dropdown) {
+    min-height: 200px;
   }
 
   .space-item {
@@ -52,18 +62,27 @@ export const popupStyles = `
     background: var(--background-secondary);
   }
 
-  .space-item.selected {
-    background: var(--primary-color);
-    color: white;
-  }
-
   .space-item.current {
     border-color: var(--primary-color);
-    background: rgba(var(--primary-color-rgb), 0.1);
+    background: rgba(var(--primary-color-rgb), 0.08);
   }
 
-  .space-item.closed {
-    opacity: 0.7;
+  /* After .current so the selected fill also shows on the current window's row. */
+  .space-item.selected {
+    background: var(--primary-color);
+    color: var(--on-primary);
+  }
+
+  .space-item.selected :focus-visible {
+    outline-color: var(--on-primary);
+  }
+
+  .space-item.closed .space-name {
+    font-weight: var(--font-weight-normal);
+  }
+
+  .space-item.closed:not(.selected) .space-name {
+    color: var(--text-secondary);
   }
 
   .space-info {
@@ -87,8 +106,9 @@ export const popupStyles = `
     white-space: nowrap;
   }
 
-  .space-item.selected .space-details {
-    color: rgba(255, 255, 255, 0.8);
+  .space-item.selected .space-details,
+  .space-item.selected .move-tab-dropdown-trigger {
+    color: var(--on-primary);
   }
 
   .space-actions {
@@ -134,6 +154,15 @@ export const popupStyles = `
     outline: none;
   }
 
+  .space-edit {
+    flex: 1;
+  }
+
+  .edit-error {
+    margin-top: var(--spacing-xs);
+    font-size: var(--font-size-sm);
+  }
+
   .section-header {
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
@@ -163,7 +192,7 @@ export const popupStyles = `
   .error button {
     margin-top: var(--spacing-sm);
     background: var(--primary-color);
-    color: white;
+    color: var(--on-primary);
     padding: var(--spacing-xs) var(--spacing-sm);
     border-radius: var(--border-radius-sm);
   }
@@ -202,13 +231,13 @@ export const popupStyles = `
 
   .confirm-delete {
     background: var(--error-color);
-    color: white;
+    color: var(--on-error);
     padding: var(--spacing-xs) var(--spacing-sm);
     border-radius: var(--border-radius-sm);
   }
 
   .confirm-delete:hover {
-    background: var(--error-color-dark, #d32f2f);
+    background: var(--error-color-dark);
   }
 
   .confirm-cancel {
@@ -222,13 +251,40 @@ export const popupStyles = `
     background: var(--border-color);
   }
 
-  .help-text {
-    font-size: var(--font-size-xs);
-    color: var(--text-secondary);
-    text-align: center;
+  .popup-footer {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
     margin-top: var(--spacing-sm);
     padding-top: var(--spacing-sm);
     border-top: 1px solid var(--border-color);
+  }
+
+  .help-text {
+    flex: 1;
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+
+  .arrange-btn {
+    flex-shrink: 0;
+    padding: var(--spacing-xs) var(--spacing-sm);
+    border: 1px solid var(--border-color);
+    background: var(--background-secondary);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    white-space: nowrap;
+  }
+
+  .arrange-btn:hover {
+    border-color: var(--primary-color);
+  }
+
+  .arrange-status {
+    margin-top: var(--spacing-xs);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
   }
 
   /* MoveTabDropdown styles */
@@ -248,7 +304,8 @@ export const popupStyles = `
     transition: all var(--transition-fast);
   }
 
-  .move-tab-dropdown-trigger:hover {
+  .move-tab-dropdown-trigger:hover,
+  .space-item.selected .move-tab-dropdown-trigger:hover {
     color: var(--text-primary);
     background: var(--background-secondary);
   }
@@ -260,6 +317,9 @@ export const popupStyles = `
     width: 200px;
     max-height: 300px;
     background: var(--background-primary);
+    /* The menu sits inside a row that may be selected; don't inherit its text color. */
+    color: var(--text-primary);
+    font-weight: var(--font-weight-normal);
     border: 1px solid var(--border-color);
     border-radius: var(--border-radius-sm);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
@@ -303,8 +363,7 @@ export const popupStyles = `
     transition: background var(--transition-fast);
   }
 
-  .move-tab-dropdown-option:hover,
-  .move-tab-dropdown-option.selected {
+  .move-tab-dropdown-option:hover {
     background: var(--background-secondary);
   }
 
@@ -333,6 +392,16 @@ export const popupStyles = `
     flex-shrink: 0;
   }
 
+  .move-tab-dropdown-option.selected,
+  .move-tab-dropdown-option.selected .move-tab-dropdown-option-tabs {
+    background: var(--primary-color);
+    color: var(--on-primary);
+  }
+
+  .move-tab-dropdown:focus {
+    outline: none;
+  }
+
   .move-tab-dropdown-empty {
     padding: var(--spacing-sm);
     text-align: center;
@@ -347,8 +416,8 @@ export const popupStyles = `
     align-items: center;
     padding: var(--spacing-sm);
     margin: var(--spacing-sm);
-    background: var(--error-color, #dc3545);
-    color: white;
+    background: var(--error-color);
+    color: var(--on-error);
     border-radius: var(--border-radius-sm);
     font-size: var(--font-size-sm);
   }
@@ -356,14 +425,9 @@ export const popupStyles = `
   .error-notification button {
     background: none;
     border: none;
-    color: white;
+    color: var(--on-error);
     font-size: 16px;
     cursor: pointer;
     padding: 0 var(--spacing-xs);
-    opacity: 0.8;
-  }
-
-  .error-notification button:hover {
-    opacity: 1;
   }
 `;

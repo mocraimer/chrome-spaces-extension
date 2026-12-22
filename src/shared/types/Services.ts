@@ -20,7 +20,13 @@ export interface WindowManager {
   getAllWindows(): Promise<chrome.windows.Window[]>;
   windowExists(windowId: number): Promise<boolean>;
   getCurrentWindow(): Promise<chrome.windows.Window>;
-  arrangeWindows(): Promise<void>;
+  arrangeWindows(): Promise<ArrangeResult>;
+}
+
+/** How many windows Grid Arrange tiled, and how many did not fit. */
+export interface ArrangeResult {
+  arranged: number;
+  notArranged: number;
 }
 
 export interface StorageManager {

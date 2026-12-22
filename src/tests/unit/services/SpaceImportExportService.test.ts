@@ -1,192 +1,111 @@
-import { SpaceImportExportService } from '../../../background/services/SpaceImportExportService';
-import { StateManager } from '../../../background/services/StateManager';
-import { ExportManager } from '../../../background/services/export/ExportManager';
-import { ImportManager } from '../../../background/services/import/ImportManager';
-import { ValidationEngine } from '../../../background/services/validation/ValidationEngine';
-import { StateManagerAdapter } from '../../../background/services/adapters/StateManagerAdapter';
-import { ExportOptions, ImportOptions, ImportResult, SpaceExportData } from '../../../shared/types/ImportExport';
-
-// Mock dependencies
-jest.mock('../../../background/services/export/ExportManager');
-jest.mock('../../../background/services/import/ImportManager');
-jest.mock('../../../background/services/validation/ValidationEngine');
-jest.mock('../../../background/services/adapters/StateManagerAdapter');
+import { SpaceImportExportService } from '@/background/services/SpaceImportExportService';
+import type { StateManager } from '@/background/services/StateManager';
+import type { Space } from '@/shared/types/Space';
+import { createMockSpace } from '../../mocks/mockTypes';
+import { installFakeBrowser } from '../../mocks/fakeBrowser';
 
 describe('SpaceImportExportService', () => {
+  let open: Record<string, Space>;
+  let closed: Record<string, Space>;
   let service: SpaceImportExportService;
-  let stateManager: jest.Mocked<StateManager>;
-  let exportManager: jest.Mocked<ExportManager>;
-  let importManager: jest.Mocked<ImportManager>;
-  let validationEngine: jest.Mocked<ValidationEngine>;
-  let stateManagerAdapter: jest.Mocked<StateManagerAdapter>;
-
-  const mockExportData: SpaceExportData = {
-    version: '1.0',
-    timestamp: Date.now(),
-    spaces: {
-      active: {},
-      closed: {}
-    },
-    metadata: {
-      exportedBy: 'test'
-    }
-  };
 
   beforeEach(() => {
-    // Clear all mocks
-    jest.clearAllMocks();
-
-    // Setup mock implementations
-    exportManager = {
-      exportSpaces: jest.fn(),
-      generateExportBlob: jest.fn(),
-      downloadExport: jest.fn()
-    } as unknown as jest.Mocked<ExportManager>;
-
-    importManager = {
-      readImportFile: jest.fn(),
-      importSpaces: jest.fn()
-    } as unknown as jest.Mocked<ImportManager>;
-
-    validationEngine = new ValidationEngine() as jest.Mocked<ValidationEngine>;
-    stateManager = {} as jest.Mocked<StateManager>;
-    stateManagerAdapter = new StateManagerAdapter(stateManager) as jest.Mocked<StateManagerAdapter>;
-
-    (ExportManager as jest.Mock).mockImplementation(() => exportManager);
-    (ImportManager as jest.Mock).mockImplementation(() => importManager);
-    (ValidationEngine as jest.Mock).mockImplementation(() => validationEngine);
-    (StateManagerAdapter as jest.Mock).mockImplementation(() => stateManagerAdapter);
-
-    service = new SpaceImportExportService(stateManager);
+    installFakeBrowser();
+    open = {
+      work: createMockSpace('work', 'Work', {
+        named: true,
+        urls: ['https://work.example/'],
+        windowId: 7,
+      }),
+    };
+    closed = {
+      trip: createMockSpace('trip', 'Trip', {
+        named: true,
+        isActive: false,
+        windowId: 8,
+        sourceWindowId: '8',
+        urls: ['https://trip.example/a', 'https://trip.example/b'],
+      }),
+      recipes: createMockSpace('recipes', 'Recipes', { named: true, isActive: false }),
+    };
+    service = new SpaceImportExportService({
+      getAllSpaces: () => open,
+      getClosedSpaces: () => closed,
+      addClosedSpace: async (space: Space) => {
+        closed = { ...closed, [space.id]: space };
+      },
+    } as unknown as StateManager);
   });
 
-  describe('exportToFile', () => {
-    it('should export spaces to a file with default options', async () => {
-      // Arrange
-      const blob = new Blob(['test']);
-      exportManager.exportSpaces.mockResolvedValue(mockExportData);
-      exportManager.generateExportBlob.mockResolvedValue(blob);
-      exportManager.downloadExport.mockResolvedValue();
-
-      // Act
-      await service.exportToFile();
-
-      // Assert
-      expect(exportManager.exportSpaces).toHaveBeenCalledWith({});
-      expect(exportManager.generateExportBlob).toHaveBeenCalledWith(mockExportData);
-      expect(exportManager.downloadExport).toHaveBeenCalled();
+  it('exports every open and closed space with its name and URLs', async () => {
+    const { spaces } = await service.getExportData();
+    expect(spaces.active.work).toMatchObject({ name: 'Work', urls: ['https://work.example/'] });
+    expect(spaces.closed.trip).toMatchObject({
+      name: 'Trip',
+      urls: ['https://trip.example/a', 'https://trip.example/b'],
     });
-
-    it('should handle export errors', async () => {
-      // Arrange
-      exportManager.exportSpaces.mockRejectedValue(new Error('Export failed'));
-
-      // Act & Assert
-      await expect(service.exportToFile()).rejects.toThrow('Failed to export spaces');
-    });
+    expect(Object.keys(spaces.closed)).toEqual(['trip', 'recipes']);
   });
 
-  describe('importFromFile', () => {
-    it('should import spaces from a file with default options', async () => {
-      // Arrange
-      const file = new File(['test'], 'test.json');
-      const mockResult: ImportResult = {
-        success: true,
-        imported: { active: 1, closed: 0 },
-        errors: []
-      };
-      importManager.readImportFile.mockResolvedValue(mockExportData);
-      importManager.importSpaces.mockResolvedValue(mockResult);
+  it('imports back only the space that is missing, without its old window', async () => {
+    const file = JSON.parse(JSON.stringify(await service.getExportData()));
+    delete closed.trip;
+    closed.recipes = { ...closed.recipes, name: 'Recipes, renamed since' };
 
-      // Act
-      const result = await service.importFromFile(file);
-
-      // Assert
-      expect(result).toEqual(mockResult);
-      expect(importManager.readImportFile).toHaveBeenCalledWith(file);
-      expect(importManager.importSpaces).toHaveBeenCalledWith(mockExportData, {});
+    expect(await service.importSpaces(file)).toMatchObject({
+      success: true,
+      imported: { closed: 1 },
     });
 
-    it('should handle import errors', async () => {
-      // Arrange
-      const file = new File(['test'], 'test.json');
-      importManager.readImportFile.mockRejectedValue(new Error('Import failed'));
-
-      // Act
-      const result = await service.importFromFile(file);
-
-      // Assert
-      expect(result).toEqual({
-        success: false,
-        imported: { active: 0, closed: 0 },
-        errors: [{
-          code: 'IMPORT_FAILED',
-          message: 'Import failed'
-        }]
-      });
+    expect(closed.trip).toMatchObject({
+      name: 'Trip',
+      named: true,
+      isActive: false,
+      urls: ['https://trip.example/a', 'https://trip.example/b'],
     });
+    expect(closed.trip.windowId).toBeUndefined();
+    expect(closed.trip.sourceWindowId).toBeUndefined();
+    expect(closed.recipes.name).toBe('Recipes, renamed since');
+    expect(closed.work).toBeUndefined();
   });
 
-  describe('validateImportFile', () => {
-    it('should validate file without importing', async () => {
-      // Arrange
-      const file = new File(['test'], 'test.json');
-      const mockResult: ImportResult = {
-        success: true,
-        imported: { active: 0, closed: 0 },
-        errors: []
-      };
-      importManager.readImportFile.mockResolvedValue(mockExportData);
-      importManager.importSpaces.mockResolvedValue(mockResult);
-
-      // Act
-      const result = await service.validateImportFile(file);
-
-      // Assert
-      expect(result).toEqual(mockResult);
-      expect(importManager.importSpaces).toHaveBeenCalledWith(mockExportData, { validateOnly: true });
+  it('never adds a closed copy of an open space, even under another key', async () => {
+    const file = await service.getExportData();
+    file.spaces.closed = { renamedKey: open.work };
+    expect(await service.importSpaces(file)).toMatchObject({
+      success: true,
+      imported: { closed: 0 },
     });
-
-    it('should handle validation errors', async () => {
-      // Arrange
-      const file = new File(['test'], 'test.json');
-      importManager.readImportFile.mockRejectedValue(new Error('Validation failed'));
-
-      // Act
-      const result = await service.validateImportFile(file);
-
-      // Assert
-      expect(result).toEqual({
-        success: false,
-        imported: { active: 0, closed: 0 },
-        errors: [{
-          code: 'VALIDATION_FAILED',
-          message: 'Validation failed'
-        }]
-      });
-    });
+    expect(Object.keys(closed)).toEqual(['trip', 'recipes']);
   });
 
-  describe('getExportData', () => {
-    it('should return export data without saving to file', async () => {
-      // Arrange
-      exportManager.exportSpaces.mockResolvedValue(mockExportData);
-      const options: ExportOptions = { includeActive: true };
-
-      // Act
-      const result = await service.getExportData(options);
-
-      // Assert
-      expect(result).toEqual(mockExportData);
-      expect(exportManager.exportSpaces).toHaveBeenCalledWith(options);
-    });
-
-    it('should handle errors when getting export data', async () => {
-      // Arrange
-      exportManager.exportSpaces.mockRejectedValue(new Error('Export failed'));
-
-      // Act & Assert
-      await expect(service.getExportData()).rejects.toThrow('Export failed');
-    });
+  it.each([
+    ['something that is not an export', { hello: 'world' }],
+    [
+      'a space without tabs',
+      {
+        version: '1.0.0',
+        timestamp: 1,
+        metadata: { exportedBy: 'x' },
+        spaces: { active: {}, closed: { bad: { id: 'bad', name: 'Bad' } } },
+      },
+    ],
+    [
+      'a space whose name is not text',
+      {
+        version: '1.0.0',
+        timestamp: 1,
+        metadata: { exportedBy: 'x' },
+        spaces: {
+          active: {},
+          closed: { bad: { id: 'bad', name: 5, urls: [], lastModified: 1, version: 1 } },
+        },
+      },
+    ],
+  ])('rejects %s and changes nothing', async (_label, data) => {
+    const result = await service.importSpaces(data);
+    expect(result.success).toBe(false);
+    expect(result.errors[0].message).toBeTruthy();
+    expect(Object.keys(closed)).toEqual(['trip', 'recipes']);
   });
 });

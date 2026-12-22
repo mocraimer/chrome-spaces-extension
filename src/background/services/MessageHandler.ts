@@ -3,6 +3,7 @@ import { WindowManager } from './WindowManager';
 import { TabManager } from './TabManager';
 import { StateManager } from './StateManager';
 import { RestoreSpaceTransaction } from './RestoreSpaceTransaction';
+import { SpaceImportExportService } from './SpaceImportExportService';
 import { ActionTypes, MessageTypes, CommandTypes } from '@/shared/constants';
 import { createError, typeGuards } from '@/shared/utils';
 
@@ -11,7 +12,8 @@ export class MessageHandler implements IMessageHandler {
     private windowManager: WindowManager,
     private tabManager: TabManager,
     private stateManager: StateManager,
-    private restoreTransaction = new RestoreSpaceTransaction(windowManager, stateManager)
+    private restoreTransaction = new RestoreSpaceTransaction(windowManager, stateManager),
+    private importExport = new SpaceImportExportService(stateManager)
   ) {
     chrome.commands.onCommand.addListener(this.handleCommand.bind(this));
   }
@@ -77,6 +79,7 @@ export class MessageHandler implements IMessageHandler {
     } catch (error) {
       console.error('Message handling error:', error);
       sendResponse({
+        success: false,
         error: error instanceof Error ? error.message : 'Unknown error'
       });
 
@@ -120,6 +123,13 @@ export class MessageHandler implements IMessageHandler {
         return this.handleMoveTab(request.tabId, request.targetSpaceId);
       case ActionTypes.MOVE_TAB_TO_NEW_SPACE:
         return this.handleMoveTabToNewSpace(request.tabId);
+      case ActionTypes.EXPORT_SPACES:
+        return { success: true, data: await this.importExport.getExportData() };
+      case ActionTypes.IMPORT_SPACES:
+        // Imports merge into Recently Closed; the Settings page offers no replace option.
+        return this.importExport.importSpaces(request.data);
+      case ActionTypes.ARRANGE_WINDOWS:
+        return { success: true, ...(await this.windowManager.arrangeWindows()) };
       default:
         throw createError(`Unknown action: ${request.action}`, 'INVALID_STATE');
     }
@@ -237,6 +247,13 @@ export class MessageHandler implements IMessageHandler {
         break;
       case CommandTypes.PREVIOUS_SPACE:
         await this.navigateSpaces('previous');
+        break;
+      case CommandTypes.ARRANGE_WINDOWS:
+        try {
+          await this.windowManager.arrangeWindows();
+        } catch (error) {
+          console.error('[MessageHandler] Arrange windows command failed:', error);
+        }
         break;
       case CommandTypes.TOGGLE_POPUP:
       case '_execute_action':

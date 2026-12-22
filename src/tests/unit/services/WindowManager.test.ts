@@ -152,13 +152,15 @@ describe('WindowManager', () => {
       const windows = [mockWindow, { ...mockWindow, id: 2 }];
       const mockDisplay = {
         id: '1',
+        isPrimary: true,
         workArea: { width: 1920, height: 1080, left: 0, top: 0 }
       };
 
       (mockChrome.windows.getAll as jest.Mock).mockResolvedValue(windows);
       (mockChrome.system.display.getInfo as jest.Mock).mockResolvedValue([mockDisplay]);
+      (mockChrome.windows.update as jest.Mock).mockResolvedValue({});
 
-      await windowManager.arrangeWindows();
+      await expect(windowManager.arrangeWindows()).resolves.toEqual({ arranged: 2, notArranged: 0 });
 
       expect(mockChrome.windows.update).toHaveBeenCalledTimes(2);
       expect(mockChrome.windows.update).toHaveBeenCalledWith(1, {
@@ -174,6 +176,64 @@ describe('WindowManager', () => {
         width: 960,
         height: 1080,
         state: 'normal'
+      });
+    });
+
+    describe('arrangeWindows edge cases', () => {
+      const normal = (id: number, state: chrome.windows.Window['state'] = 'normal') =>
+        ({ ...mockWindow, id, state }) as chrome.windows.Window;
+      const display = (isPrimary: boolean, left: number) => ({
+        id: String(left),
+        isPrimary,
+        workArea: { left, top: 0, width: 1600, height: 900 }
+      });
+
+      beforeEach(() => {
+        (mockChrome.windows.update as jest.Mock).mockResolvedValue({});
+      });
+
+      it('uses the display marked primary, not the first one listed', async () => {
+        (mockChrome.windows.getAll as jest.Mock).mockResolvedValue([normal(1)]);
+        (mockChrome.system.display.getInfo as jest.Mock).mockResolvedValue([
+          display(false, 0),
+          display(true, 1600)
+        ]);
+
+        await windowManager.arrangeWindows();
+
+        expect(mockChrome.windows.update).toHaveBeenCalledWith(1, {
+          left: 1600, top: 0, width: 1600, height: 900, state: 'normal'
+        });
+      });
+
+      it('reports nothing to arrange when there are no windows', async () => {
+        (mockChrome.windows.getAll as jest.Mock).mockResolvedValue([]);
+        (mockChrome.system.display.getInfo as jest.Mock).mockResolvedValue([display(true, 0)]);
+
+        await expect(windowManager.arrangeWindows()).resolves.toEqual({ arranged: 0, notArranged: 0 });
+        expect(mockChrome.windows.update).not.toHaveBeenCalled();
+      });
+
+      it('leaves minimized and fullscreen windows as they are', async () => {
+        (mockChrome.windows.getAll as jest.Mock).mockResolvedValue([
+          normal(1), normal(2, 'minimized'), normal(3, 'fullscreen'), normal(4, 'maximized')
+        ]);
+        (mockChrome.system.display.getInfo as jest.Mock).mockResolvedValue([display(true, 0)]);
+
+        await expect(windowManager.arrangeWindows()).resolves.toEqual({ arranged: 2, notArranged: 0 });
+        expect((mockChrome.windows.update as jest.Mock).mock.calls.map(([id]) => id)).toEqual([1, 4]);
+      });
+
+      it('tiles only as many windows as fit at the minimum window size', async () => {
+        // 1600x900: 9 windows would need 3x3 cells of 533x300; 10 would need 4 columns of 400px.
+        const windows = Array.from({ length: 10 }, (_, i) => normal(i + 1));
+        (mockChrome.windows.getAll as jest.Mock).mockResolvedValue(windows);
+        (mockChrome.system.display.getInfo as jest.Mock).mockResolvedValue([display(true, 0)]);
+
+        await expect(windowManager.arrangeWindows()).resolves.toEqual({ arranged: 9, notArranged: 1 });
+        const calls = (mockChrome.windows.update as jest.Mock).mock.calls;
+        expect(calls).toHaveLength(9);
+        expect(calls[8]).toEqual([9, { left: 1066, top: 600, width: 533, height: 300, state: 'normal' }]);
       });
     });
   });

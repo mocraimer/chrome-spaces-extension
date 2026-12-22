@@ -1,3 +1,4 @@
+import { MessageTypes } from '../../../shared/constants';
 import { SpaceState } from '../../../shared/types/Space';
 import { StateManager } from '../StateManager';
 
@@ -58,7 +59,7 @@ export class StateManagerAdapter {
 
   private broadcastUpdate(): void {
     chrome.runtime.sendMessage({
-      type: 'SPACES_UPDATED',
+      type: MessageTypes.SPACES_UPDATED,
       spaces: this.getState()
     }).catch(() => {
       // Ignore errors if no listeners

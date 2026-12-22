@@ -1,6 +1,8 @@
 // Storage Keys
 export const STORAGE_KEY = 'chrome_spaces';
 export const SETTINGS_KEY = 'chrome_spaces_settings';
+// Named space IDs open when Chrome last closed, consumed by the next startup restore pass.
+export const OPEN_AT_SHUTDOWN_KEY = 'chrome_spaces_open_at_shutdown';
 
 // Default Values and Validation
 export const DEFAULT_SPACE_NAME = 'Untitled Space';
@@ -36,6 +38,7 @@ export const MessageTypes = {
 export const CommandTypes = {
   NEXT_SPACE: 'next-space',
   PREVIOUS_SPACE: 'previous-space',
+  ARRANGE_WINDOWS: 'arrange-windows',
   TOGGLE_POPUP: '_execute_action'
 } as const;
 
@@ -49,6 +52,9 @@ export const ActionTypes = {
   REMOVE_CLOSED_SPACE: 'removeClosedSpace',
   MOVE_TAB: 'moveTab',
   MOVE_TAB_TO_NEW_SPACE: 'moveTabToNewSpace',
+  EXPORT_SPACES: 'exportSpaces',
+  IMPORT_SPACES: 'importSpaces',
+  ARRANGE_WINDOWS: 'arrangeWindows',
   UPDATE_SETTINGS: 'updateSettings',
   GET_SETTINGS: 'getSettings'
 } as const;

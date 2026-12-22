@@ -15,6 +15,7 @@ const MAX_NAME_LENGTH = 100;
 export interface SpaceManagementState {
   editingSpaceId: string | null;
   editingName: string;
+  editingError: string | null;
   showConfirmDelete: string | null;
   existingNames: Set<string>;
 }
@@ -39,6 +40,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
   // Local state for editing and confirmation
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+  const [editingError, setEditingError] = useState<string | null>(null);
   const [showConfirmDelete, setShowConfirmDelete] = useState<string | null>(null);
 
   // Get display name for a space
@@ -96,6 +98,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
   const startEditing = useCallback((space: Space) => {
     setEditingSpaceId(space.id);
     setEditingName(getDisplayName(space));
+    setEditingError(null);
   }, [getDisplayName]);
 
   // Handle save edit
@@ -104,7 +107,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
 
     const validation = validateSpaceName(editingName, editingSpaceId);
     if (!validation.valid) {
-      console.warn('[useSpaceManagement] Validation failed:', validation.error);
+      setEditingError(validation.error ?? 'This name cannot be used');
       return;
     }
 
@@ -127,6 +130,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
       setEditingName('');
     } catch (err) {
       console.error('[useSpaceManagement] Failed to save space name:', err);
+      setEditingError("Couldn't rename this space. Try again.");
     }
   }, [editingSpaceId, editingName, validateSpaceName, spaces, closedSpaces, dispatch, getDisplayName]);
 
@@ -139,6 +143,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
   // Handle edit name change
   const handleEditNameChange = useCallback((name: string) => {
     setEditingName(name);
+    setEditingError(null);
   }, []);
 
   // Handle switch to space
@@ -186,6 +191,7 @@ export const useSpaceManagement = (): SpaceManagementState & SpaceManagementActi
     // State
     editingSpaceId,
     editingName,
+    editingError,
     showConfirmDelete,
     existingNames,
 

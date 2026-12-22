@@ -345,10 +345,11 @@ export const restoreSpace = createAsyncAction(
 export const removeClosedSpace = createAsyncAction(
   REMOVE_CLOSED_SPACE,
   async (spaceId: string) => {
-    await chrome.runtime.sendMessage({
+    const result = await chrome.runtime.sendMessage({
       action: ActionTypes.REMOVE_CLOSED_SPACE,
       spaceId
     });
+    if (!result?.success) throw new Error('Could not delete the space. Try again.');
     return spaceId;
   }
 );
@@ -635,6 +636,7 @@ export default function spacesReducer(
 
     case `${RENAME_SPACE}/rejected`:
     case `${RESTORE_SPACE}/rejected`:
+    case `${REMOVE_CLOSED_SPACE}/rejected`:
     case `${FETCH_SPACES}/rejected`:
       return {
         ...state,

@@ -57,6 +57,9 @@
         "mac": "Command+Shift+Left"
       },
       "description": "Switch to previous space"
+    },
+    "arrange-windows": {
+      "description": "Arrange windows in a grid"
     }
   }
 }
