@@ -1,6 +1,6 @@
 {
   "name": "chrome-spaces",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A Chrome extension for managing windows as workspaces",
   "private": true,
   "scripts": {
